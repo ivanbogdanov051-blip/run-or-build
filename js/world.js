@@ -102,7 +102,10 @@ class World {
   }
 }
 
-// Dijkstra "flow field": cost to reach a target from every tile. Walls cost the time it takes to smash them.
+// Pathfinder: a "flow field" of the cost to reach a target from each tile. Walls cost the time it takes to smash them,
+// so the monster weighs tunnelling straight through rock against walking round by the corridors.
+// Given a seeker tile (stopAt) it runs as A*, searching from the target toward the seeker, and stops soon after
+// reaching it, so only the tiles around the best route are settled.
 class FlowField {
   constructor(world) {
     this.world = world;
@@ -143,16 +146,25 @@ class FlowField {
     tx = clamp(tx, 0, W - 1); ty = clamp(ty, 0, H - 1);
     const start = ty * W + tx;
     this.target = start;
-    cost[start] = 0; push(start, 0);
+    // octile distance to the seeker: never more than the true cost, since every step costs at least 1 per tile
+    const gx = stopAt >= 0 ? stopAt % W : 0, gy = stopAt >= 0 ? (stopAt / W) | 0 : 0;
+    const h = stopAt < 0 ? () => 0 : (i) => {
+      const ax = Math.abs(i % W - gx), ay = Math.abs(((i / W) | 0) - gy);
+      return ax > ay ? ax + 0.4142 * ay : ay + 0.4142 * ax;
+    };
+    cost[start] = 0; push(start, h(start));
     const tt = w.t;
     let limit = Infinity;
+    this.settled = 0;
     while (n > 0) {
-      const c0 = hc[0];
-      if (c0 > limit) break;
+      const f0 = hc[0];
+      if (f0 > limit) break;
       const i = pop();
-      if (done[i] || c0 > cost[i]) continue;
-      done[i] = 1;
-      if (i === stopAt) limit = c0 + 120; // far enough to settle every neighbour of the seeker
+      if (done[i]) continue;
+      const c0 = cost[i];
+      if (f0 > c0 + h(i) + 1e-9) continue; // stale heap entry
+      done[i] = 1; this.settled++;
+      if (i === stopAt) limit = f0 + 30; // settle the seeker's neighbours too
       const step = tileCost(i);           // cost of stepping INTO tile i
       if (step === Infinity) continue;
       const x = i % W, y = (i / W) | 0;
@@ -168,7 +180,7 @@ class FlowField {
           m = 1.4142;
         }
         const nc = c0 + step * m;
-        if (nc < cost[j]) { cost[j] = nc; if (n < hi.length) push(j, nc); }
+        if (nc < cost[j]) { cost[j] = nc; if (n < hi.length) push(j, nc + h(j)); }
       }
     }
   }

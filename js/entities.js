@@ -355,22 +355,18 @@ class Monster {
       { a: 0.6, g: 0 }, { a: 1.45, g: 1 }, { a: 2.4, g: 0 },
       { a: -0.6, g: 1 }, { a: -1.45, g: 0 }, { a: -2.4, g: 1 },
     ].map((l) => ({ ...l, fx: x + Math.cos(this.face + l.a) * 24, fy: y + Math.sin(this.face + l.a) * 24, sx: 0, sy: 0, tx: 0, ty: 0, t: 1 }));
+    // cost of a tile = time to get through it, in "tiles walked" (one tile takes about 0.28 s at hunting speed)
     this.costFn = (i) => {
       const t = G.world.t[i], d = TD[t];
       if (!d.solid) return t === T.WATER ? 1.4 : 1;
       if (d.hp === Infinity) return Infinity;
-      return 1 + (G.world.hp[i] / this.dps()) * 3.6;
-    };
-    // far from its target it only plans through open tunnels (and things you built): much cheaper on a big map
-    this.farCostFn = (i) => {
-      const t = G.world.t[i], d = TD[t];
-      if (!d.solid) return t === T.WATER ? 1.4 : 1;
-      if (!d.built && t !== T.CRATE) return Infinity;
-      return 1 + (G.world.hp[i] / this.dps()) * 3.6;
+      return 1 + (G.world.hp[i] / this.digRate(t)) * 3.6;
     };
   }
   minutes() { return Math.max(0, G.time - 25) / 60; }
   dps() { return 42 + this.minutes() * 7; }
+  // it claws through the cave itself quickly; the walls you build are what really hold it up
+  digRate(t) { return this.dps() * (TD[t].built || t === T.CRATE ? 1 : ROCK_DIG); }
   stun(s) { this.stunT = Math.max(this.stunT, s); this.mouth = 0; }
   setState(s) { if (this.state !== s) { this.state = s; this.stateT = 0; } }
 
@@ -458,11 +454,11 @@ class Monster {
       this.flowT -= dt;
       if (this.flowT <= 0 && (ti !== this.flow.target || w.version !== this.flowVer)) {
         const mi = Math.floor(this.y / TILE) * w.w + Math.floor(this.x / TILE);
-        const far = Math.hypot(ttx * TILE - this.x, tty * TILE - this.y) > 35 * TILE;
-        this.flow.compute(ttx, tty, far ? this.farCostFn : this.costFn, mi);
-        if (far && !(this.flow.cost[mi] < Infinity)) this.flow.compute(ttx, tty, this.costFn, mi);
+        this.flow.compute(ttx, tty, this.costFn, mi);
         this.flowVer = w.version;
-        this.flowT = 0.3 + Math.random() * 0.1;
+        // re-plan often when close; a distant monster only needs a fresh route about once a second
+        const farOff = Math.hypot(ttx * TILE - this.x, tty * TILE - this.y) > 60 * TILE;
+        this.flowT = (farOff ? 0.9 : 0.3) + Math.random() * 0.1;
       }
       const mx = Math.floor(this.x / TILE), my = Math.floor(this.y / TILE), W = w.w, c = this.flow.cost;
       const i = my * W + mx;
@@ -478,7 +474,8 @@ class Monster {
           mul = 1.4142;
         }
         const sc = c[j] + this.costFn(j) * mul;
-        if (sc < bc - 1e-4) { bc = sc; best = j; }
+        // the next tile on the best route ties exactly with this one; any tile it picks is still at least 1 closer
+        if (sc <= bc + 1e-6) { bc = sc; best = j; }
       }
       if (best < 0) { dx = this.target.x - this.x; dy = this.target.y - this.y; if (Math.hypot(dx, dy) < 4) { dx = dy = 0; } }
       else {
@@ -503,7 +500,7 @@ class Monster {
     // ---- smashing walls ----
     if (this.breaking >= 0) {
       const bx = this.breaking % w.w, by = (this.breaking / w.w) | 0;
-      w.hp[this.breaking] -= this.dps() * (this.rage > 0 ? 1.3 : 1) * dt;
+      w.hp[this.breaking] -= this.digRate(w.t[this.breaking]) * (this.rage > 0 ? 1.3 : 1) * dt;
       this.breakT -= dt;
       this.lunge = Math.max(0, Math.sin(G.time * 11)) * 4;
       if (this.breakT <= 0) {
