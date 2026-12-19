@@ -110,7 +110,7 @@ function buildTextures() {
   Tex.baseOf[T.DIRT] = Tex.baseOf[T.TIMBER] = 'dirt';
   Tex.baseOf[T.STONE] = Tex.baseOf[T.IRON] = 'stone';
   Tex.baseOf[T.GRANITE] = 'granite'; Tex.baseOf[T.CRYSTAL] = 'crystal'; Tex.baseOf[T.BEDROCK] = 'bedrock';
-  Tex.baseOf[T.W_STONE] = Tex.baseOf[T.W_IRON] = null; // fully opaque textures of their own
+  Tex.baseOf[T.W_STONE] = Tex.baseOf[T.W_IRON] = 'floor'; // see-through: the floor shows under the translucent wall
 
   // per-tile detail overlays (transparent), 4 variants each
   const overlay = (seed, fn) => {

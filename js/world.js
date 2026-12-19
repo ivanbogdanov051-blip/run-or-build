@@ -27,8 +27,8 @@ class World {
   }
   tileAt(px, py) { return this.get(Math.floor(px / TILE), Math.floor(py / TILE)); }
 
-  // Grid DDA ray. Returns distance to the first opaque tile (or maxD).
-  castRay(x, y, dx, dy, maxD, mark) {
+  // Grid DDA ray. Returns distance to the first opaque tile (or, with solidStops, the first solid one) or maxD.
+  castRay(x, y, dx, dy, maxD, mark, solidStops = false) {
     let mx = Math.floor(x / TILE), my = Math.floor(y / TILE);
     const sx = dx > 0 ? 1 : -1, sy = dy > 0 ? 1 : -1;
     const tdx = dx !== 0 ? Math.abs(TILE / dx) : Infinity, tdy = dy !== 0 ? Math.abs(TILE / dy) : Infinity;
@@ -40,7 +40,7 @@ class World {
       if (tmx < tmy) { mx += sx; t = tmx; tmx += tdx; } else { my += sy; t = tmy; tmy += tdy; }
       if (t >= maxD) return maxD;
       if (mark) mark(mx, my);
-      if (this.opaque(mx, my)) return t;
+      if (solidStops ? this.solid(mx, my) : this.opaque(mx, my)) return t;
     }
     return maxD;
   }
@@ -48,6 +48,12 @@ class World {
     const d = Math.hypot(bx - ax, by - ay);
     if (d < 1) return true;
     return this.castRay(ax, ay, (bx - ax) / d, (by - ay) / d, d) >= d - 0.5;
+  }
+  // like los, but see-through walls block it too: "could something walk this line?"
+  passable(ax, ay, bx, by) {
+    const d = Math.hypot(bx - ax, by - ay);
+    if (d < 1) return true;
+    return this.castRay(ax, ay, (bx - ax) / d, (by - ay) / d, d, null, true) >= d - 0.5;
   }
 
   // Circle vs tile grid. Pushes the circle out of solid tiles; slides around corners.
@@ -169,9 +175,10 @@ class FlowField {
 }
 
 // ---------- cave generation ----------
-function generateCave(seed) {
+function generateCave(seed, size = CAVE_SIZE) {
   const rng = makeRng(seed), nz = makeNoise(rng);
-  const W = 150, H = 150, w = new World(W, H);
+  const W = size, H = size, w = new World(W, H);
+  const AREA = (W * H) / (150 * 150); // counts below were tuned for a 150x150 cave
   w.t.fill(T.STONE);
   const M = 4;
   const setF = (x, y) => { if (x >= M && y >= M && x < W - M && y < H - M) w.t[y * W + x] = T.FLOOR; };
@@ -179,7 +186,7 @@ function generateCave(seed) {
 
   // caverns
   const rooms = [];
-  for (let tries = 0; rooms.length < 30 && tries < 3000; tries++) {
+  for (let tries = 0; rooms.length < Math.round(30 * AREA) && tries < 6000 * AREA; tries++) {
     const r = rng() < 0.16 ? 6 + rng() * 4 : 2.8 + rng() * 3.4;
     const x = 9 + r + rng() * (W - 18 - 2 * r), y = 9 + r + rng() * (H - 18 - 2 * r);
     if (rooms.some((o) => Math.hypot(o.x - x, o.y - y) < o.r + r + 10)) continue;
@@ -271,7 +278,7 @@ function generateCave(seed) {
   const deadEnds = [];
   const floors = () => { const f = []; for (let y = M; y < H - M; y++) for (let x = M; x < W - M; x++) if (isF(x, y)) f.push([x, y]); return f; };
   let fl = floors();
-  for (let k = 0; k < 28; k++) {
+  for (let k = 0; k < Math.round(28 * AREA); k++) {
     let [x, y] = fl[Math.floor(rng() * fl.length)];
     let dir = Math.floor(rng() * 4);
     const len = 8 + Math.floor(rng() * 20);

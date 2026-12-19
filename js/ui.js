@@ -126,6 +126,20 @@ const UI = {
     g.fillStyle = '#ffae40';
     for (const t of G.torches) if (G.world.explored[Math.floor(t.y / TILE) * G.world.w + Math.floor(t.x / TILE)]) g.fillRect(t.x / TILE - 0.6, t.y / TILE - 0.6, 1.2, 1.2);
     g.setTransform(1, 0, 0, 1, 0, 0);
+    // monsters: a big pulsing red circle; one off the edge of the map is pinned to the edge, pointing the way
+    const pulse = 0.75 + 0.25 * Math.sin(performance.now() / 160), R = S * 0.085, edge = S / 2 - R - 2;
+    for (const m of G.monsters) {
+      let mx = (m.x / TILE - px) * z, my = (m.y / TILE - py) * z;
+      const off = Math.max(Math.abs(mx), Math.abs(my)) > edge;
+      if (off) { const k = edge / Math.max(Math.abs(mx), Math.abs(my)); mx *= k; my *= k; }
+      const r = (off ? R * 0.7 : R) * (m.state === 'dormant' ? 0.85 : pulse);
+      g.save(); g.translate(S / 2 + mx, S / 2 + my);
+      g.shadowColor = '#ff1a10'; g.shadowBlur = R * 1.6;
+      g.fillStyle = m.state === 'dormant' ? 'rgba(170,20,14,0.75)' : 'rgba(235,28,18,0.95)';
+      g.beginPath(); g.arc(0, 0, r, 0, TAU); g.fill();
+      g.shadowBlur = 0; g.lineWidth = 1.5; g.strokeStyle = 'rgba(255,150,130,0.9)'; g.stroke();
+      g.restore();
+    }
     g.translate(S / 2, S / 2); g.rotate(p.face);
     g.fillStyle = '#fff1d0';
     g.beginPath(); g.moveTo(5, 0); g.lineTo(-3.5, -3.5); g.lineTo(-1.5, 0); g.lineTo(-3.5, 3.5); g.closePath(); g.fill();

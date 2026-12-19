@@ -49,11 +49,22 @@ function newGame(seed) {
   G.time = 0; G.shake = 0; G.flash = 0; G.pulse = 0; G.nextSpawn = 300; G.monsterCount = 0; G.warned = false;
   G.cam.x = G.player.x; G.cam.y = G.player.y;
   populate(gen);
-  // the first monster sleeps in the farthest cavern
-  const lair = gen.rooms[gen.rooms.length - 1];
+  // the first monster sleeps in a cavern far away, but not so far that it never finds you
+  const lair = pickLair(gen.rooms.map((r) => ({ r, d: r.d })), 110) || gen.rooms[gen.rooms.length - 1];
   spawnMonster(lair.cx * TILE + 16, lair.cy * TILE + 16, 25);
   G.player.face = -Math.PI / 2;
   UI.dirty = true;
+}
+
+// the room whose walking distance (in tiles) is closest to "want", preferring further rather than nearer
+function pickLair(list, want) {
+  let best = null, bs = Infinity;
+  for (const { r, d } of list) {
+    if (!(d < Infinity) || d < 45) continue;
+    const s = d < want ? (want - d) * 1.5 : d - want;
+    if (s < bs) { bs = s; best = r; }
+  }
+  return best;
 }
 
 function spawnMonster(x, y, wakeAt) {
@@ -64,7 +75,7 @@ function spawnMonster(x, y, wakeAt) {
 
 function populate(gen) {
   const w = G.world, rng = makeRng(gen.world.w * 7 + G.seed);
-  const open = gen.open, W = w.w;
+  const open = gen.open, W = w.w, A = (w.w * w.h) / (150 * 150), n = (k) => Math.round(k * A);
   const randOpen = (minD = 0, maxD = 1e9) => {
     for (let k = 0; k < 60; k++) {
       const i = open[Math.floor(rng() * open.length)], d = gen.bfs[i];
@@ -103,7 +114,7 @@ function populate(gen) {
   const startLoot = [['flask', 1], ['beans', 1], ['wood', 3]];
   for (const [id, n] of startLoot) { const o = randOpen(2, 9); G.pickups.push(mkPickup(id, n, o.x * TILE + rr(8, 24), o.y * TILE + rr(8, 24))); }
   void near;
-  for (let k = 0; k < 95; k++) {
+  for (let k = 0; k < n(95); k++) {
     const o = randOpen(6);
     let [id, n] = rollLoot(LOOT_GROUND, rng);
     if ((id === 'iron' && o.d < 30) || (id === 'crystal' && o.d < 60) || (id === 'medkit' && o.d < 25)) [id, n] = ['wood', 2];
@@ -114,7 +125,7 @@ function populate(gen) {
     G.pickups.push(mkPickup(id, n, de.x * TILE + 16, de.y * TILE + 16));
   }
   // glowing mushrooms grow against walls
-  for (let k = 0; k < 70; k++) {
+  for (let k = 0; k < n(70); k++) {
     const o = randOpen(3);
     if (!nearWall(o.x, o.y)) continue;
     const c = 1 + Math.floor(rng() * 3);
@@ -129,15 +140,15 @@ function populate(gen) {
       addDecal(kind, o.x * TILE + 16 + rr(-8, 8), o.y * TILE + 16 + rr(-8, 8), size * rr(0.8, 1.2), rng() * TAU, rr(0.6, 1));
     }
   };
-  dec('pebbles', 260, 26); dec('bones', 40, 26, 8); dec('puddle', 40, 30); dec('claw', 30, 28, 12); dec('blood', 18, 26, 15); dec('skull', 10, 16, 10);
-  for (let k = 0; k < 10; k++) {
+  dec('pebbles', n(260), 26); dec('bones', n(40), 26, 8); dec('puddle', n(40), 30); dec('claw', n(30), 28, 12); dec('blood', n(18), 26, 15); dec('skull', n(10), 16, 10);
+  for (let k = 0; k < n(10); k++) {
     const o = randOpen(10);
     addDecal('skeleton', o.x * TILE + 16, o.y * TILE + 16, 30, rng() * TAU, 1);
     const [id, n] = rollLoot(LOOT_CRATE, rng);
     G.pickups.push(mkPickup(id, n, o.x * TILE + 16 + rr(-10, 10), o.y * TILE + 16 + rr(-10, 10)));
   }
   const words = [...WRITINGS].sort(() => rng() - 0.5);
-  for (let k = 0; k < 14; k++) {
+  for (let k = 0; k < n(10); k++) {
     const o = randOpen(k < 2 ? 3 : 8);
     G.decals.push({ text: words[k % words.length], x: o.x * TILE + 16, y: o.y * TILE + 16, rot: (rng() - 0.5) * 0.6 });
   }
@@ -148,7 +159,7 @@ function addDecal(kind, x, y, s, rot, a) {
   const list = Tex.decal[kind];
   if (!list) return;
   G.decals.push({ img: list[Math.floor(Math.random() * list.length)], x, y, s, rot, a });
-  if (G.decals.length > 1400) G.decals.splice(400, 1);
+  if (G.decals.length > 6000) G.decals.splice(2000, 1);
 }
 G.addDecal = addDecal;
 
@@ -298,8 +309,7 @@ function update(dt) {
     G.nextSpawn += 300;
     const fl = new FlowField(w);
     fl.compute(Math.floor(p.x / TILE), Math.floor(p.y / TILE), (i) => (TD[w.t[i]].solid ? Infinity : 1));
-    let best = null, bd = -1;
-    for (const r of G.gen.rooms) { const c = fl.cost[r.cy * w.w + r.cx]; if (c < Infinity && c > bd) { bd = c; best = r; } }
+    const best = pickLair(G.gen.rooms.map((r) => ({ r, d: fl.cost[r.cy * w.w + r.cx] })), 100);
     if (best) spawnMonster(best.cx * TILE + 16, best.cy * TILE + 16, G.time + 3);
     G.toast('The ground trembles...', 'dread');
     Sound.rumble(0.6, 0); G.shake = Math.max(G.shake, 5);
@@ -482,7 +492,7 @@ function drawTiles(view) {
       if (wallish(x, y + 1)) { ctx.drawImage(Tex.ov.aoS, px, py, S, S); if (natural(x, y + 1)) ctx.drawImage(Tex.edge.S[e], px, py, S, S); }
       if (wallish(x - 1, y)) { ctx.drawImage(Tex.ov.aoW, px, py, S, S); if (natural(x - 1, y)) ctx.drawImage(Tex.edge.W[e], px, py, S, S); }
       if (wallish(x + 1, y)) { ctx.drawImage(Tex.ov.aoE, px, py, S, S); if (natural(x + 1, y)) ctx.drawImage(Tex.edge.E[e], px, py, S, S); }
-      if (d.solid) ctx.drawImage(Tex.tiles[t][v], px, py, S, S);
+      if (d.solid) { ctx.globalAlpha = d.alpha || 1; ctx.drawImage(Tex.tiles[t][v], px, py, S, S); ctx.globalAlpha = 1; }
     } else {
       if (bk) { ctx.drawImage(Tex.base[bk], sx, sy, TEX, TEX, px, py, S, S); ctx.drawImage(Tex.feat[t][v], px, py, S, S); }
       else ctx.drawImage(Tex.tiles[t][v], px, py, S, S);

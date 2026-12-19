@@ -361,6 +361,13 @@ class Monster {
       if (d.hp === Infinity) return Infinity;
       return 1 + (G.world.hp[i] / this.dps()) * 3.6;
     };
+    // far from its target it only plans through open tunnels (and things you built): much cheaper on a big map
+    this.farCostFn = (i) => {
+      const t = G.world.t[i], d = TD[t];
+      if (!d.solid) return t === T.WATER ? 1.4 : 1;
+      if (!d.built && t !== T.CRATE) return Infinity;
+      return 1 + (G.world.hp[i] / this.dps()) * 3.6;
+    };
   }
   minutes() { return Math.max(0, G.time - 25) / 60; }
   dps() { return 42 + this.minutes() * 7; }
@@ -450,7 +457,10 @@ class Monster {
       const ti = tty * w.w + ttx;
       this.flowT -= dt;
       if (this.flowT <= 0 && (ti !== this.flow.target || w.version !== this.flowVer)) {
-        this.flow.compute(ttx, tty, this.costFn, Math.floor(this.y / TILE) * w.w + Math.floor(this.x / TILE));
+        const mi = Math.floor(this.y / TILE) * w.w + Math.floor(this.x / TILE);
+        const far = Math.hypot(ttx * TILE - this.x, tty * TILE - this.y) > 35 * TILE;
+        this.flow.compute(ttx, tty, far ? this.farCostFn : this.costFn, mi);
+        if (far && !(this.flow.cost[mi] < Infinity)) this.flow.compute(ttx, tty, this.costFn, mi);
         this.flowVer = w.version;
         this.flowT = 0.3 + Math.random() * 0.1;
       }
@@ -563,7 +573,7 @@ class Monster {
   }
   clearPath(x, y) {
     const w = G.world, a = Math.atan2(y - this.y, x - this.x), px = -Math.sin(a) * (this.r - 2), py = Math.cos(a) * (this.r - 2);
-    return w.los(this.x, this.y, x, y) && w.los(this.x + px, this.y + py, x + px, y + py) && w.los(this.x - px, this.y - py, x - px, y - py);
+    return w.passable(this.x, this.y, x, y) && w.passable(this.x + px, this.y + py, x + px, y + py) && w.passable(this.x - px, this.y - py, x - px, y - py);
   }
   hear(x, y) {
     if (this.state === 'dormant') return;
