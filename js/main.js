@@ -50,8 +50,8 @@ function newGame(seed) {
   G.cam.x = G.player.x; G.cam.y = G.player.y;
   populate(gen);
   // the first monster sleeps in a cavern far away, but not so far that it never finds you
-  const lair = pickLair(gen.rooms.map((r) => ({ r, d: r.d })), 110) || gen.rooms[gen.rooms.length - 1];
-  spawnMonster(lair.cx * TILE + 16, lair.cy * TILE + 16, 25);
+  const lair = pickLair(gen.rooms.map((r) => ({ r, d: r.d })), 60) || gen.rooms[gen.rooms.length - 1];
+  spawnMonster(lair.cx * TILE + 16, lair.cy * TILE + 16, MONSTER_WAKE);
   G.player.face = -Math.PI / 2;
   UI.dirty = true;
 }
@@ -60,7 +60,7 @@ function newGame(seed) {
 function pickLair(list, want) {
   let best = null, bs = Infinity;
   for (const { r, d } of list) {
-    if (!(d < Infinity) || d < 45) continue;
+    if (!(d < Infinity) || d < 35) continue;
     const s = d < want ? (want - d) * 1.5 : d - want;
     if (s < bs) { bs = s; best = r; }
   }
@@ -303,7 +303,7 @@ function update(dt) {
   if (playing || G.state === 'dead') for (const m of G.monsters) m.update(dt);
 
   // creeping dread before it wakes
-  if (playing && !G.warned && G.time > 17) { G.warned = true; G.toast('Something is scratching, far away...', 'dread'); Sound.whisper(0.25, rr(-1, 1)); }
+  if (playing && !G.warned && G.time > MONSTER_WAKE * 0.5) { G.warned = true; G.toast('Something is scratching, far away...', 'dread'); Sound.whisper(0.25, rr(-1, 1)); }
   // more of them over time
   if (playing && G.time >= G.nextSpawn && G.monsters.length < 4) {
     G.nextSpawn += 300;

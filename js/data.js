@@ -2,6 +2,7 @@
 // ---------- game data: tiles, items, tools, builds, loot ----------
 const TILE = 32;
 const CAVE_SIZE = 300; // tiles per side (the first version was 150)
+const MONSTER_WAKE = 6; // seconds before the first monster wakes up
 const ROCK_DIG = 24; // the monster digs through natural rock this many times faster than through walls you build
 
 const T = {

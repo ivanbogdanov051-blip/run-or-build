@@ -349,7 +349,7 @@ class Monster {
     this.target = { x, y };
     this.flow = new FlowField(G.world); this.flowT = 0; this.flowVer = -1;
     this.lastSeen = -99; this.sees = false; this.attackCd = 0; this.stunT = 0;
-    this.rage = 0; this.screechCd = 0; this.growlT = rr(3, 6); this.senseT = rr(20, 30); this.speedNow = 0;
+    this.rage = 0; this.screechCd = 0; this.growlT = rr(3, 6); this.senseT = rr(8, 14); this.speedNow = 0;
     this.stateT = 0; this.mouth = 0; this.breakT = 0; this.lunge = 0; this.directBlock = 0; this.stuckT = 0;
     this.legs = [
       { a: 0.6, g: 0 }, { a: 1.45, g: 1 }, { a: 2.4, g: 0 },
@@ -428,15 +428,15 @@ class Monster {
     this.senseT -= dt;
     if (this.state === 'roam' && this.senseT <= 0) {
       this.senseT = rr(16, 28);
-      if (p.alive && pd < 18 * TILE) { this.setState('search'); this.target.x = p.x + rr(-1, 1) * TILE; this.target.y = p.y + rr(-1, 1) * TILE; }
+      if (p.alive && pd < 30 * TILE) { this.setState('search'); this.target.x = p.x + rr(-1, 1) * TILE; this.target.y = p.y + rr(-1, 1) * TILE; }
     }
-    if (this.state === 'roam' && (this.stateT > 14 || atTarget || this.stateT < dt * 1.5)) {
+    if (this.state === 'roam' && (this.stateT > (pd > 22 * TILE ? 3 : 14) || atTarget || this.stateT < dt * 1.5)) {
       this.pickRoam();
       this.stateT = dt * 2;
     }
 
     // ---- speed ----
-    let sp = { roam: 72, search: 98, hunt: 122, distracted: 112 }[this.state] || 80;
+    let sp = { roam: 90, search: 104, hunt: 122, distracted: 112 }[this.state] || 80;
     sp += Math.min(42, this.minutes() * 5);
     if (this.rage > 0) sp *= 1.2;
     if (w.tileAt(this.x, this.y) === T.WATER) sp *= 0.75;
@@ -558,6 +558,8 @@ class Monster {
     // a quiet "director": it wanders, but drifts toward where you are
     const w = G.world, p = G.player;
     const ptx = Math.floor(p.x / TILE), pty = Math.floor(p.y / TILE);
+    // far away, it simply heads for you (it can smell the lamp oil); close by, it circles and searches
+    if (Math.hypot(p.x - this.x, p.y - this.y) > 22 * TILE) { this.target.x = p.x + rr(-3, 3) * TILE; this.target.y = p.y + rr(-3, 3) * TILE; return; }
     const rad = 10 + Math.min(10, G.time / 30);
     for (let k = 0; k < 40; k++) {
       const tx = ptx + ri(-rad, rad), ty = pty + ri(-rad, rad);
