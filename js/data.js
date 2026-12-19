@@ -4,7 +4,6 @@ const TILE = 32;
 const CAVE_SIZE = 300; // tiles per side (the first version was 150)
 const MONSTER_WAKE = 6; // seconds before the first monster wakes up
 const MONSTER_SIZE = 1.55; // how big the monster is drawn
-const ROCK_DIG = 10; // the monster digs through natural rock this many times faster than through walls you build
 
 const T = {
   FLOOR: 0, WATER: 1, RUBBLE: 2,
@@ -107,5 +106,5 @@ function rollLoot(table, rnd = Math.random) {
 const WRITINGS = [
   'IT HEARS YOU RUN', "DON'T STOP MOVING", 'WALLS ONLY SLOW IT', 'IT HATES THE LIGHT', 'WE DUG TOO DEEP',
   'NO WAY OUT', 'IT LEARNS', 'BEHIND YOU', 'KEEP BUILDING', 'THE WATER IS SAFE TO DRINK', 'DAY 9. STILL HERE',
-  'TURN BACK', 'THROW FIRE TO FOOL IT', 'IT CAME THROUGH THE ROCK', 'HE WAS RIGHT THERE', 'DIG',
+  'TURN BACK', 'THROW FIRE TO FOOL IT', 'IT CAME THROUGH THE WALL', 'HE WAS RIGHT THERE', 'DIG',
 ];

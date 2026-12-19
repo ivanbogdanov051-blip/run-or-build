@@ -53,7 +53,7 @@ class Player {
     if (this.exhausted && this.stam > 35) this.exhausted = false;
     this.sprinting = inp.sprint && mag > 0.2 && !this.exhausted && this.stam > 0;
     const starving = this.hunger <= 0 || this.thirst <= 0;
-    let sp = this.sprinting ? 176 : 98;
+    let sp = this.sprinting ? 225 : 98;
     if (onWater) sp *= 0.62;
     if (starving) sp *= 0.85;
     if (this.hp < 25) sp *= 0.92;
@@ -353,18 +353,29 @@ class Monster {
     this.stateT = 0; this.mouth = 0; this.breakT = 0; this.lunge = 0; this.directBlock = 0; this.stuckT = 0;
     // humanoid body: walk cycle, how far the arms reach out for you, head twitches, which arm swipes
     this.gait = 0; this.gaitAmp = 0; this.reach = 0; this.twitchT = 0; this.twitchA = 0; this.swipe = 0;
-    // cost of a tile = time to get through it, in "tiles walked" (one tile takes about 0.28 s at hunting speed)
+    // cost of a tile = time to get through it, in "tiles walked" (one tile takes about 0.28 s at hunting speed).
+    // The cave's own rock stops it: it can only smash what you built (and crates).
     this.costFn = (i) => {
       const t = G.world.t[i], d = TD[t];
       if (!d.solid) return t === T.WATER ? 1.4 : 1;
-      if (d.hp === Infinity) return Infinity;
-      return 1 + (G.world.hp[i] / this.digRate(t)) * 3.6;
+      if (!this.canBreak(t)) return Infinity;
+      return 1 + (G.world.hp[i] / this.dps()) * 3.6;
     };
   }
   minutes() { return Math.max(0, G.time - 25) / 60; }
   dps() { return 30 + this.minutes() * 5; }
-  // it claws through the cave itself quickly; the walls you build are what really hold it up
-  digRate(t) { return this.dps() * (TD[t].built || t === T.CRATE ? 1 : ROCK_DIG); }
+  canBreak(t) { return !!(TD[t].built || t === T.CRATE); }
+  // never aim inside solid rock: move the target to the nearest open floor
+  snapTarget() {
+    const w = G.world, tx = Math.floor(this.target.x / TILE), ty = Math.floor(this.target.y / TILE);
+    if (!w.solid(tx, ty) || this.canBreak(w.get(tx, ty))) return;
+    for (let r = 1; r <= 4; r++) for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) {
+      if (Math.max(Math.abs(dx), Math.abs(dy)) !== r || w.solid(tx + dx, ty + dy)) continue;
+      this.target.x = (tx + dx) * TILE + 16; this.target.y = (ty + dy) * TILE + 16;
+      return;
+    }
+    this.target.x = G.player.x; this.target.y = G.player.y;
+  }
   stun(s) { this.stunT = Math.max(this.stunT, s); this.mouth = 0; }
   setState(s) { if (this.state !== s) { this.state = s; this.stateT = 0; } }
 
@@ -447,6 +458,7 @@ class Monster {
     const direct = this.state === 'hunt' && this.sees && pd < 8 * TILE && this.directBlock <= 0 && this.clearPath(p.x, p.y);
     if (direct) { dx = p.x - this.x; dy = p.y - this.y; }
     else {
+      this.snapTarget();
       const ttx = clamp(Math.floor(this.target.x / TILE), 0, w.w - 1), tty = clamp(Math.floor(this.target.y / TILE), 0, w.h - 1);
       const ti = tty * w.w + ttx;
       this.flowT -= dt;
@@ -460,7 +472,13 @@ class Monster {
       }
       const mx = Math.floor(this.x / TILE), my = Math.floor(this.y / TILE), W = w.w, c = this.flow.cost;
       const i = my * W + mx;
-      let best = -1, bc = c[i];
+      // no open way there (a sealed pocket): give up on that spot and head back toward you
+      if (!(c[i] < Infinity) && this.flowT > 0.2) {
+        const pi = Math.floor(G.player.y / TILE) * W + Math.floor(G.player.x / TILE);
+        if (this.flow.target !== pi) { this.flowT = 0; this.target.x = G.player.x; this.target.y = G.player.y; }
+        else this.flowT = 1.5; // even you are out of reach: wait a moment before trying again
+      }
+      let best = -1, bc = c[i] < Infinity ? c[i] : -1;
       for (let oy = -1; oy <= 1; oy++) for (let ox = -1; ox <= 1; ox++) {
         if (!ox && !oy) continue;
         const nx = mx + ox, ny = my + oy;
@@ -498,7 +516,7 @@ class Monster {
     // ---- smashing walls ----
     if (this.breaking >= 0) {
       const bx = this.breaking % w.w, by = (this.breaking / w.w) | 0;
-      w.hp[this.breaking] -= this.digRate(w.t[this.breaking]) * (this.rage > 0 ? 1.3 : 1) * dt;
+      w.hp[this.breaking] -= this.dps() * (this.rage > 0 ? 1.3 : 1) * dt;
       this.breakT -= dt;
       this.lunge = Math.max(0, Math.sin(G.time * 11)) * 4;
       if (this.breakT <= 0) {
