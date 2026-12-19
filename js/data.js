@@ -3,7 +3,8 @@
 const TILE = 32;
 const CAVE_SIZE = 300; // tiles per side (the first version was 150)
 const MONSTER_WAKE = 6; // seconds before the first monster wakes up
-const ROCK_DIG = 24; // the monster digs through natural rock this many times faster than through walls you build
+const MONSTER_SIZE = 1.55; // how big the monster is drawn
+const ROCK_DIG = 10; // the monster digs through natural rock this many times faster than through walls you build
 
 const T = {
   FLOOR: 0, WATER: 1, RUBBLE: 2,

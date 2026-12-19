@@ -652,7 +652,7 @@ function render() {
   drawTiles(view);
   drawWorldObjects(view);
   G.fx.draw(ctx, false, view);
-  for (const m of G.monsters) if (m.x > view.x0 - 60 && m.x < view.x1 + 60 && m.y > view.y0 - 60 && m.y < view.y1 + 60) m.draw(ctx);
+  for (const m of G.monsters) if (m.x > view.x0 - 110 && m.x < view.x1 + 110 && m.y > view.y0 - 110 && m.y < view.y1 + 110) m.draw(ctx);
   if (G.player.alive) G.player.draw(ctx);
 
   const lights = buildLights(view, cam);

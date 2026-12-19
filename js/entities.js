@@ -343,7 +343,7 @@ class Player {
 class Monster {
   constructor(x, y, id, wakeAt) {
     this.id = id;
-    this.x = x; this.y = y; this.r = 12.5;
+    this.x = x; this.y = y; this.r = 14; this.size = MONSTER_SIZE; // drawing scale; the hitbox still fits 1-tile tunnels
     this.vx = 0; this.vy = 0; this.face = Math.random() * TAU;
     this.state = 'dormant'; this.wakeAt = wakeAt;
     this.target = { x, y };
@@ -362,7 +362,7 @@ class Monster {
     };
   }
   minutes() { return Math.max(0, G.time - 25) / 60; }
-  dps() { return 42 + this.minutes() * 7; }
+  dps() { return 30 + this.minutes() * 5; }
   // it claws through the cave itself quickly; the walls you build are what really hold it up
   digRate(t) { return this.dps() * (TD[t].built || t === T.CRATE ? 1 : ROCK_DIG); }
   stun(s) { this.stunT = Math.max(this.stunT, s); this.mouth = 0; }
@@ -599,6 +599,11 @@ class Monster {
     // arms stretch out toward you when it is close and hunting
     const want = (this.state === 'hunt' && dist(this.x, this.y, p.x, p.y) < 5 * TILE) || this.mouth > 0 ? 1 : 0;
     this.reach = damp(this.reach, want, 6, dt);
+    // blood drips from its claws while it hunts
+    if (this.state === 'hunt' && Math.random() < dt * 5) {
+      const P = this.pose(), [hx, hy] = P.hand[Math.random() < 0.5 ? 0 : 1], c = Math.cos(this.face), s = Math.sin(this.face), z = this.size;
+      G.fx.add({ x: this.x + (c * hx - s * hy) * z, y: this.y + (s * hx + c * hy) * z, vx: rr(-8, 8), vy: rr(-8, 8), z: rr(6, 12), vz: 0, g: 240, life: 1.2, size: rr(1.2, 2), col: '#6e0a08', decal: Math.random() < 0.5 ? 'blood' : null });
+    }
     // the head jerks now and then
     this.twitchT -= dt;
     if (this.twitchT <= -0.2 && Math.random() < dt * (this.state === 'hunt' ? 0.5 : 1.2)) { this.twitchT = rr(0.12, 0.4); this.twitchA = rr(-0.7, 0.7); }
@@ -632,9 +637,14 @@ class Monster {
     const bx = this.x + cf * this.lunge, by = this.y + sf * this.lunge;
     const P = this.pose();
     ctx.save();
-    ctx.fillStyle = 'rgba(0,0,0,0.38)';
-    ctx.beginPath(); ctx.ellipse(bx + 2, by + 4, 13, 17, f, 0, TAU); ctx.fill();
-    ctx.translate(bx, by); ctx.rotate(f);
+    const Z = this.size;
+    // the light seems to die around it
+    const aura = ctx.createRadialGradient(bx, by, 6 * Z, bx, by, 34 * Z);
+    aura.addColorStop(0, `rgba(0,0,0,${0.55 + Math.sin(t * 2.3 + this.id) * 0.08})`); aura.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = aura; ctx.beginPath(); ctx.arc(bx, by, 34 * Z, 0, TAU); ctx.fill();
+    ctx.fillStyle = 'rgba(0,0,0,0.45)';
+    ctx.beginPath(); ctx.ellipse(bx + 3, by + 5, 13 * Z, 17 * Z, f, 0, TAU); ctx.fill();
+    ctx.translate(bx, by); ctx.rotate(f); ctx.scale(Z, Z);
     ctx.lineCap = 'round'; ctx.lineJoin = 'round';
 
     // legs and bare clawed feet
@@ -662,6 +672,11 @@ class Monster {
     ctx.bezierCurveTo(6, 9, 4.5, 14, 0, 13.5 + heave);
     ctx.bezierCurveTo(-6, 12.5 + heave, -11, 9, -11, 0);
     ctx.fill(); ctx.stroke();
+    // old blood down its back and dark veins under grey skin
+    ctx.fillStyle = 'rgba(70,6,5,0.55)';
+    for (const [sx2, sy2, r2] of [[2, -7, 3.2], [-4, 9, 2.4], [-8, -4, 1.8], [3, 6, 1.5]]) { ctx.beginPath(); ctx.ellipse(sx2, sy2, r2 * 1.3, r2, 0.6, 0, TAU); ctx.fill(); }
+    ctx.strokeStyle = 'rgba(30,22,40,0.45)'; ctx.lineWidth = 0.6;
+    for (const s2 of [-1, 1]) { ctx.beginPath(); ctx.moveTo(3, s2 * 11); ctx.quadraticCurveTo(-1, s2 * 9, -2, s2 * 12); ctx.quadraticCurveTo(-5, s2 * 10, -9, s2 * 8); ctx.stroke(); }
     // shoulder blades, ribs and the knobs of the spine
     ctx.strokeStyle = 'rgba(25,20,18,0.55)'; ctx.lineWidth = 1.1;
     for (const s of [-1, 1]) {
@@ -696,12 +711,14 @@ class Monster {
       const fa = Math.atan2(ey0 - ely, ex0 - elx);
       ctx.fillStyle = '#4a443e'; ctx.beginPath(); ctx.ellipse(ex0, ey0, 3.2, 2.6, fa, 0, TAU); ctx.fill();
       for (let c = 0; c < 4; c++) {
-        const ca = fa + (c - 1.5) * 0.32, cl = 7.5 + (c === 1 || c === 2 ? 1.5 : 0);
+        const ca = fa + (c - 1.5) * 0.3, cl = 9.5 + (c === 1 || c === 2 ? 2 : 0);
         const tx = ex0 + Math.cos(ca) * cl, ty = ey0 + Math.sin(ca) * cl;
         ctx.strokeStyle = '#1a1512'; ctx.lineWidth = 1.6;
         ctx.beginPath(); ctx.moveTo(ex0, ey0); ctx.quadraticCurveTo(ex0 + Math.cos(ca) * cl * 0.6, ey0 + Math.sin(ca) * cl * 0.6 + s * 1.2, tx, ty); ctx.stroke();
         ctx.strokeStyle = '#e4dccb'; ctx.lineWidth = 0.8;
-        ctx.beginPath(); ctx.moveTo(ex0 + Math.cos(ca) * cl * 0.45, ey0 + Math.sin(ca) * cl * 0.45); ctx.lineTo(tx, ty); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(ex0 + Math.cos(ca) * cl * 0.45, ey0 + Math.sin(ca) * cl * 0.45); ctx.lineTo(ex0 + Math.cos(ca) * cl * 0.8, ey0 + Math.sin(ca) * cl * 0.8); ctx.stroke();
+        ctx.strokeStyle = '#7a0d0a'; ctx.lineWidth = 1;
+        ctx.beginPath(); ctx.moveTo(ex0 + Math.cos(ca) * cl * 0.78, ey0 + Math.sin(ca) * cl * 0.78); ctx.lineTo(tx, ty); ctx.stroke();
       }
     }
 
@@ -723,6 +740,9 @@ class Monster {
     ctx.fillStyle = hg; ctx.beginPath(); ctx.ellipse(1, 0, 6.5, 5.4, 0, 0, TAU); ctx.fill();
     ctx.fillStyle = 'rgba(12,10,9,0.94)';
     ctx.beginPath(); ctx.ellipse(-0.8, 0, 5.4, 5.6, 0, 0, TAU); ctx.fill();
+    ctx.fillStyle = 'rgba(95,8,6,0.85)';
+    ctx.beginPath(); ctx.ellipse(6.2, 0.4, 1.4, 2.6, 0, 0, TAU); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(5, -1.8, 0.8, 1.2, 0.5, 0, TAU); ctx.fill();
     ctx.fillStyle = '#0a0706';
     for (const s of [-1, 1]) { ctx.beginPath(); ctx.ellipse(4.4, s * 2.3, 1.7, 1.3, 0, 0, TAU); ctx.fill(); }
     if (this.mouth > 0 || this.breaking >= 0) {
@@ -744,22 +764,22 @@ class Monster {
   // eye positions in the monster's frame, following the head as it turns and twitches
   eyeLocal() {
     const P = this.pose(), c = Math.cos(P.ha), s = Math.sin(P.ha);
-    return [-1, 1].map((k) => [P.hx + 4.6 * c - k * 2.3 * s, 4.6 * s + k * 2.3 * c]);
+    return [-1, 1].map((k) => [(P.hx + 4.6 * c - k * 2.3 * s) * this.size, (4.6 * s + k * 2.3 * c) * this.size]);
   }
   drawEyes(ctx) {
     if (this.state === 'dormant') return;
     const f = this.face, cf = Math.cos(f), sf = Math.sin(f);
     const bx = this.x + cf * this.lunge, by = this.y + sf * this.lunge;
     const blink = (Math.sin(G.time * 0.7 + this.id * 3) > 0.985) ? 0.1 : 1;
-    const hot = this.state === 'hunt' ? 1 : 0.7;
+    const hot = this.state === 'hunt' ? 1 + Math.sin(G.time * 9) * 0.15 : 0.7, R = 11 * this.size;
     ctx.globalCompositeOperation = 'lighter';
     for (const [lx, ly] of this.eyeLocal()) {
       const ex = bx + cf * lx - sf * ly, ey = by + sf * lx + cf * ly;
-      const g = ctx.createRadialGradient(ex, ey, 0, ex, ey, 8);
-      g.addColorStop(0, `rgba(255,60,30,${0.6 * hot * blink})`); g.addColorStop(1, 'rgba(255,0,0,0)');
-      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(ex, ey, 8, 0, TAU); ctx.fill();
+      const g = ctx.createRadialGradient(ex, ey, 0, ex, ey, R);
+      g.addColorStop(0, `rgba(255,50,25,${0.65 * hot * blink})`); g.addColorStop(0.35, `rgba(200,10,5,${0.25 * hot * blink})`); g.addColorStop(1, 'rgba(255,0,0,0)');
+      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(ex, ey, R, 0, TAU); ctx.fill();
       ctx.fillStyle = `rgba(255,${this.stunT > 0 ? 220 : 120},90,${blink})`;
-      ctx.beginPath(); ctx.arc(ex, ey, 1.2, 0, TAU); ctx.fill();
+      ctx.beginPath(); ctx.arc(ex, ey, 1.2 * this.size, 0, TAU); ctx.fill();
     }
     ctx.globalCompositeOperation = 'source-over';
   }
