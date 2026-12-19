@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Run or Build</title>
+<meta name="claude:search" content="Run or Build is a top-down 2D cave survival horror game where a wall-breaking monster hunts you through dark tunnels. You run, mine, build barricades with a hammer, and manage health, hunger and thirst while searching for better hammers, pickaxes and relics. It has dynamic flashlight lighting, particles and creepy sound, with joystick controls on mobile and WASD or arrow keys on PC.">
+<meta name="theme-color" content="#000000">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<canvas id="game"></canvas>
+
+<div id="hud" class="hidden">
+  <div id="topLeft">
+    <div class="bar" id="barHp"><svg viewBox="0 0 24 24"><path d="M12 21s-7.5-4.6-9.6-9.3C.9 8.2 3 4.5 6.6 4.5c2.1 0 3.6 1.2 5.4 3.2 1.8-2 3.3-3.2 5.4-3.2 3.6 0 5.7 3.7 4.2 7.2C19.5 16.4 12 21 12 21z"/></svg><div class="track"><div class="fill"></div></div></div>
+    <div class="bar" id="barFood"><svg viewBox="0 0 24 24"><path d="M15.5 3c3 0 5.5 2.5 5.5 5.5 0 3.6-3.4 6.5-7 6.5-.9 0-1.6.2-2.2.8l-3.1 3.1a2.4 2.4 0 1 1-3.4-3.4l3.1-3.1c.6-.6.8-1.3.8-2.2C9.2 6.4 12 3 15.5 3z"/></svg><div class="track"><div class="fill"></div></div></div>
+    <div class="bar" id="barWater"><svg viewBox="0 0 24 24"><path d="M12 2.5S5 10.4 5 15a7 7 0 0 0 14 0c0-4.6-7-12.5-7-12.5z"/></svg><div class="track"><div class="fill"></div></div></div>
+    <div class="bar thin" id="barStam"><svg viewBox="0 0 24 24"><path d="M13.5 2 4 14h6.5L9 22l11-13h-7z"/></svg><div class="track"><div class="fill"></div></div></div>
+    <div id="gear"></div>
+  </div>
+  <div id="clock">00:00</div>
+  <div id="toasts"></div>
+  <div id="topRight">
+    <canvas id="minimap" width="132" height="132"></canvas>
+    <div class="miniBtns">
+      <button id="btnMap" class="mini" aria-label="Toggle map">Map</button>
+      <button id="btnPause" class="mini" aria-label="Pause">II</button>
+    </div>
+  </div>
+  <div id="consum"></div>
+  <div id="hotbar"></div>
+  <div id="keyHint">WASD move · Shift run · Space / left click build · F / right click mine &amp; use · Q E 1-6 pick build · R eat · T drink · H heal · G flare</div>
+  <div id="touch">
+    <div id="joy"><div id="joyKnob"></div></div>
+    <div id="btns">
+      <button class="tbtn" id="tSprint">RUN</button>
+      <button class="tbtn big" id="tUse">MINE</button>
+      <button class="tbtn big" id="tBuild">BUILD</button>
+    </div>
+  </div>
+</div>
+
+<div id="menu" class="overlay">
+  <div class="panel">
+    <h1>Run or Build</h1>
+    <p class="sub">Something lives down here. It woke up when you lit your lamp.</p>
+    <button id="btnStart" class="primary">Enter the caves</button>
+    <div class="help">
+      <div><h3>On PC</h3>
+        <p><b>WASD / arrows</b> move · <b>Shift</b> run<br>
+        <b>Space</b> or <b>left click</b> build · <b>F</b> or <b>right click</b> mine, open, drink<br>
+        <b>Q / E / 1-6 / wheel</b> choose what to build<br>
+        <b>R</b> eat · <b>T</b> drink · <b>H</b> heal · <b>G</b> throw flare · <b>M</b> map · <b>Esc</b> pause</p></div>
+      <div><h3>On mobile</h3>
+        <p>Drag anywhere on the left half for the joystick. Hold <b>RUN</b> to sprint, hold <b>MINE</b> to dig, open crates and drink, tap <b>BUILD</b> to place a wall in front of you. Tap items to use them.</p></div>
+    </div>
+    <p class="tips">The monster breaks through anything, but walls slow it down. Torches make it sluggish. Flares pull it away. Find better hammers and pickaxes deeper in the caves.</p>
+    <p id="best"></p>
+  </div>
+</div>
+
+<div id="pause" class="overlay hidden">
+  <div class="panel small">
+    <h2>Paused</h2>
+    <button id="btnResume" class="primary">Resume</button>
+    <button id="btnRestart">New cave</button>
+  </div>
+</div>
+
+<div id="over" class="overlay hidden">
+  <div class="panel small">
+    <h2 id="overTitle">It caught you</h2>
+    <p id="overTime" class="big"></p>
+    <p id="overStats"></p>
+    <button id="btnAgain" class="primary">Try again</button>
+  </div>
+</div>
+
+<script src="js/util.js"></script>
+<script src="js/data.js"></script>
+<script src="js/audio.js"></script>
+<script src="js/textures.js"></script>
+<script src="js/world.js"></script>
+<script src="js/fx.js"></script>
+<script src="js/entities.js"></script>
+<script src="js/input.js"></script>
+<script src="js/ui.js"></script>
+<script src="js/main.js"></script>
+</body>
+</html>

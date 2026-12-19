@@ -1,0 +1,721 @@
+'use strict';
+// ---------- game state, loop and rendering ----------
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+const lighting = new Lighting();
+
+const G = {
+  state: 'menu', time: 0, seed: 0,
+  world: null, player: null, monsters: [], pickups: [], torches: [], traps: [], flares: [], candles: [], decals: [],
+  fx: null, floats: null, ui: UI,
+  cam: { x: 0, y: 0, z: 2 }, W: 1, H: 1, dpr: 1,
+  shake: 0, flash: 0, pulse: 0, hbT: 0, dripT: 1, rumbleT: 50, whisperT: 90, moteT: 0,
+  nextSpawn: 300, monsterCount: 0, target: null, lights: [], glowTiles: [],
+  toast(t, k) { UI.toast(t, k); },
+};
+
+// ---------- setup ----------
+function resize() {
+  G.dpr = Math.min(window.devicePixelRatio || 1, Input.isTouch ? 1.6 : 2);
+  G.W = canvas.width = Math.floor(innerWidth * G.dpr);
+  G.H = canvas.height = Math.floor(innerHeight * G.dpr);
+  let z = Math.min(G.W, G.H) / (TILE * 11);
+  z = Math.max(z, G.W / (TILE * 26));
+  G.cam.z = z;
+  lighting.resize(G.W, G.H);
+  const mkV = (rgb, a0, a1) => {
+    const c = mkCan(G.W, G.H), g = c.getContext('2d');
+    const gr = g.createRadialGradient(G.W / 2, G.H / 2, Math.min(G.W, G.H) * 0.25, G.W / 2, G.H / 2, Math.hypot(G.W, G.H) * 0.55);
+    gr.addColorStop(0, `rgba(${rgb},${a0})`); gr.addColorStop(1, `rgba(${rgb},${a1})`);
+    g.fillStyle = gr; g.fillRect(0, 0, G.W, G.H);
+    return c;
+  };
+  G.vig = mkV('0,0,0', 0, 0.8);
+  G.vigRed = mkV('150,0,0', 0, 0.9);
+  ctx.imageSmoothingEnabled = true;
+}
+
+function newGame(seed) {
+  G.seed = seed;
+  const gen = generateCave(seed);
+  const w = G.world = gen.world;
+  G.gen = gen;
+  G.mapCan = mkCan(w.w, w.h);
+  G.mapCtx = G.mapCan.getContext('2d');
+  w.onChange = (x, y, i) => { if (w.explored[i]) paintMap(x, y); };
+  G.player = new Player(gen.spawn.x * TILE + 16, gen.spawn.y * TILE + 16);
+  G.monsters = []; G.pickups = []; G.torches = []; G.traps = []; G.flares = []; G.candles = []; G.decals = [];
+  G.fx = new Particles(); G.floats = new FloatTexts();
+  G.time = 0; G.shake = 0; G.flash = 0; G.pulse = 0; G.nextSpawn = 300; G.monsterCount = 0; G.warned = false;
+  G.cam.x = G.player.x; G.cam.y = G.player.y;
+  populate(gen);
+  // the first monster sleeps in the farthest cavern
+  const lair = gen.rooms[gen.rooms.length - 1];
+  spawnMonster(lair.cx * TILE + 16, lair.cy * TILE + 16, 25);
+  G.player.face = -Math.PI / 2;
+  UI.dirty = true;
+}
+
+function spawnMonster(x, y, wakeAt) {
+  const m = new Monster(x, y, G.monsterCount++, wakeAt);
+  G.monsters.push(m);
+  return m;
+}
+
+function populate(gen) {
+  const w = G.world, rng = makeRng(gen.world.w * 7 + G.seed);
+  const open = gen.open, W = w.w;
+  const randOpen = (minD = 0, maxD = 1e9) => {
+    for (let k = 0; k < 60; k++) {
+      const i = open[Math.floor(rng() * open.length)], d = gen.bfs[i];
+      if (d >= minD && d <= maxD && w.t[i] === T.FLOOR) return { x: i % W, y: (i / W) | 0, d };
+    }
+    const i = open[Math.floor(rng() * open.length)];
+    return { x: i % W, y: (i / W) | 0, d: gen.bfs[i] };
+  };
+  const nearWall = (x, y) => w.solid(x + 1, y) || w.solid(x - 1, y) || w.solid(x, y + 1) || w.solid(x, y - 1);
+  const used = new Set();
+
+  // unique tools and relics, deeper = better
+  const spots = [...gen.rooms.slice(1, -1).map((r) => ({ x: r.cx, y: r.cy, d: r.d })), ...gen.deadEnds].sort((a, b) => a.d - b.d);
+  const uniques = [['stonehammer', 0.18], ['satchel', 0.28], ['ironpick', 0.36], ['boots', 0.44], ['canteen', 0.5], ['warhammer', 0.58],
+    ['lamp', 0.64], ['charm', 0.72], ['crystalpick', 0.8], ['runehammer', 0.9], ['wraithpick', 0.97]];
+  for (const [id, f] of uniques) {
+    let k = Math.floor(f * (spots.length - 1));
+    while (used.has(k) && k < spots.length - 1) k++;
+    used.add(k);
+    const s = spots[k];
+    if (!s) continue;
+    G.pickups.push({ x: s.x * TILE + 16, y: s.y * TILE + 16, id, n: 1, z: 0, vz: 0, vx: 0, vy: 0, bob: rng() * TAU, unique: true });
+    // a candle and the remains of whoever carried it
+    const around = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, -1], [1, -1], [-1, 1]];
+    let placedCandle = false, placedBones = false;
+    for (const [dx, dy] of around.sort(() => rng() - 0.5)) {
+      const tx = s.x + dx, ty = s.y + dy;
+      if (w.get(tx, ty) !== T.FLOOR) continue;
+      if (!placedCandle) { G.candles.push({ x: tx * TILE + 16 + rr(-6, 6), y: ty * TILE + 16 + rr(-6, 6), path: null, ver: -1, seed: rng() * 10 }); placedCandle = true; }
+      else if (!placedBones) { addDecal('skeleton', tx * TILE + 16, ty * TILE + 16, 30, rng() * TAU, 1); placedBones = true; }
+    }
+  }
+
+  // scattered loot
+  const near = randOpen(0, 4);
+  const startLoot = [['flask', 1], ['beans', 1], ['wood', 3]];
+  for (const [id, n] of startLoot) { const o = randOpen(2, 9); G.pickups.push(mkPickup(id, n, o.x * TILE + rr(8, 24), o.y * TILE + rr(8, 24))); }
+  void near;
+  for (let k = 0; k < 95; k++) {
+    const o = randOpen(6);
+    let [id, n] = rollLoot(LOOT_GROUND, rng);
+    if ((id === 'iron' && o.d < 30) || (id === 'crystal' && o.d < 60) || (id === 'medkit' && o.d < 25)) [id, n] = ['wood', 2];
+    G.pickups.push(mkPickup(id, n, o.x * TILE + rr(8, 24), o.y * TILE + rr(8, 24)));
+  }
+  for (const de of gen.deadEnds) {
+    const [id, n] = rollLoot(LOOT_CRATE, rng);
+    G.pickups.push(mkPickup(id, n, de.x * TILE + 16, de.y * TILE + 16));
+  }
+  // glowing mushrooms grow against walls
+  for (let k = 0; k < 70; k++) {
+    const o = randOpen(3);
+    if (!nearWall(o.x, o.y)) continue;
+    const c = 1 + Math.floor(rng() * 3);
+    for (let j = 0; j < c; j++) G.pickups.push(mkPickup('glowcap', 1, o.x * TILE + 6 + rng() * 20, o.y * TILE + 6 + rng() * 20));
+  }
+
+  // decals
+  const dec = (kind, n, size, minD = 0, wall = false) => {
+    for (let k = 0; k < n; k++) {
+      const o = randOpen(minD);
+      if (wall && !nearWall(o.x, o.y)) continue;
+      addDecal(kind, o.x * TILE + 16 + rr(-8, 8), o.y * TILE + 16 + rr(-8, 8), size * rr(0.8, 1.2), rng() * TAU, rr(0.6, 1));
+    }
+  };
+  dec('pebbles', 260, 26); dec('bones', 40, 26, 8); dec('puddle', 40, 30); dec('claw', 30, 28, 12); dec('blood', 18, 26, 15); dec('skull', 10, 16, 10);
+  for (let k = 0; k < 10; k++) {
+    const o = randOpen(10);
+    addDecal('skeleton', o.x * TILE + 16, o.y * TILE + 16, 30, rng() * TAU, 1);
+    const [id, n] = rollLoot(LOOT_CRATE, rng);
+    G.pickups.push(mkPickup(id, n, o.x * TILE + 16 + rr(-10, 10), o.y * TILE + 16 + rr(-10, 10)));
+  }
+  const words = [...WRITINGS].sort(() => rng() - 0.5);
+  for (let k = 0; k < 14; k++) {
+    const o = randOpen(k < 2 ? 3 : 8);
+    G.decals.push({ text: words[k % words.length], x: o.x * TILE + 16, y: o.y * TILE + 16, rot: (rng() - 0.5) * 0.6 });
+  }
+}
+
+function mkPickup(id, n, x, y) { return { x, y, id, n, z: 0, vz: 0, vx: 0, vy: 0, bob: Math.random() * TAU, glow: id === 'glowcap' }; }
+function addDecal(kind, x, y, s, rot, a) {
+  const list = Tex.decal[kind];
+  if (!list) return;
+  G.decals.push({ img: list[Math.floor(Math.random() * list.length)], x, y, s, rot, a });
+  if (G.decals.length > 1400) G.decals.splice(400, 1);
+}
+G.addDecal = addDecal;
+
+function paintMap(x, y) {
+  const t = G.world.get(x, y);
+  G.mapCtx.fillStyle = TD[t].map;
+  G.mapCtx.fillRect(x, y, 1, 1);
+}
+const markExplored = (x, y) => {
+  const w = G.world;
+  if (!w.inb(x, y)) return;
+  const i = y * w.w + x;
+  if (!w.explored[i]) { w.explored[i] = 1; paintMap(x, y); }
+};
+
+// ---------- game actions used by entities ----------
+G.objectAt = (tx, ty) => {
+  const inT = (o) => Math.floor(o.x / TILE) === tx && Math.floor(o.y / TILE) === ty;
+  return G.torches.some(inT) || G.traps.some(inT) || G.candles.some(inT);
+};
+G.addTorch = (x, y) => G.torches.push({ x, y, seed: Math.random() * 100, path: null, ver: -1 });
+G.nearestMonster = (x, y) => {
+  let best = null, bd = Infinity;
+  for (const m of G.monsters) { const d = dist(x, y, m.x, m.y); if (d < bd) { bd = d; best = m; } }
+  return best;
+};
+G.noise = (x, y, radiusTiles) => {
+  for (const m of G.monsters) if (dist(x, y, m.x, m.y) < radiusTiles * TILE) m.hear(x, y);
+};
+G.select = (i) => { if (!G.player) return; G.player.sel = (i + BUILDS.length) % BUILDS.length; UI.dirty = true; };
+G.throwFlare = (p) => {
+  const c = Math.cos(p.face), s = Math.sin(p.face);
+  G.flares.push({ x: p.x + c * 10, y: p.y + s * 10, vx: c * 320 + p.vx * 0.5, vy: s * 320 + p.vy * 0.5, t: 0, life: 15, r: 3 });
+  Sound.flare();
+  G.toast('Flare thrown. It will go for the light.', '');
+};
+G.spawnPickup = (id, n, x, y, pop) => {
+  const pk = mkPickup(id, n, x, y);
+  if (pop) { const a = Math.random() * TAU; pk.vx = Math.cos(a) * rr(30, 70); pk.vy = Math.sin(a) * rr(30, 70); pk.vz = rr(80, 140); pk.z = 2; }
+  G.pickups.push(pk);
+};
+G.breakTile = (tx, ty, by) => {
+  const w = G.world, t = w.get(tx, ty), d = TD[t];
+  if (!d.solid || d.hp === Infinity) return;
+  const cx = tx * TILE + 16, cy = ty * TILE + 16, p = G.player;
+  if (by === 'player' && d.drop) {
+    let yOff = 0;
+    for (const k in d.drop) {
+      const [a, b] = d.drop[k], n = ri(a, b);
+      if (n > 0) { p.give(k, n); G.floats.add(cx, cy - yOff, `+${n} ${ITEMS[k].name.toLowerCase()}`, '#f0d9a8'); yOff += 10; }
+    }
+  }
+  if (d.loot) {
+    const [id, n] = rollLoot(LOOT_CRATE);
+    G.spawnPickup(id, n, cx, cy, true);
+    if (Math.random() < 0.35) { const [id2, n2] = rollLoot(LOOT_CRATE); G.spawnPickup(id2, n2, cx, cy, true); }
+  }
+  w.setTile(tx, ty, d.built || d.onFloor ? T.FLOOR : T.RUBBLE);
+  const col = d.map;
+  G.fx.burst(by === 'monster' ? 26 : 18, () => {
+    const a = Math.random() * TAU, s = rr(30, 170);
+    return { x: cx + rr(-10, 10), y: cy + rr(-10, 10), vx: Math.cos(a) * s, vy: Math.sin(a) * s, vz: rr(40, 160), g: 320, bounce: 0.35, life: rr(0.8, 1.8), size: rr(2, 5), col, shape: 's', vr: rr(-10, 10), drag: 1.2 };
+  });
+  G.fx.burst(12, () => ({ x: cx + rr(-14, 14), y: cy + rr(-14, 14), vx: rr(-40, 40), vy: rr(-40, 40), life: rr(1.2, 2.4), size: rr(5, 9), size2: rr(16, 26), col: '#6f655a', alpha: 0.32, drag: 1.6 }));
+  if (d.mat === 'crystal') G.fx.burst(12, () => ({ x: cx, y: cy, vx: rr(-120, 120), vy: rr(-120, 120), life: rr(0.3, 0.8), size: 1.5, col: '#9ff4ff', glow: true, drag: 3 }));
+  addDecal('pebbles', cx, cy, 28, Math.random() * TAU, 1);
+  const pd = dist(cx, cy, p.x, p.y), vol = Math.pow(clamp(1 - pd / (26 * TILE), 0, 1), 1.4);
+  Sound.breakTile(d.mat, Math.max(0.1, vol * (by === 'monster' ? 1 : 0.7)), clamp((cx - p.x) / (9 * TILE), -1, 1));
+  G.shake = Math.max(G.shake, (by === 'monster' ? 9 : 3) * vol);
+  if (by === 'monster' && d.built && pd < 16 * TILE) G.toast(`It broke through your ${d.name.toLowerCase()}!`, 'warn');
+  UI.dirty = true;
+};
+G.gameOver = () => {
+  G.state = 'dead';
+  Sound.setTension(0);
+  const p = G.player;
+  let best = 0;
+  try { best = +localStorage.getItem('rob_best') || 0; if (G.time > best) localStorage.setItem('rob_best', String(G.time)); } catch (_) {}
+  const title = { monster: 'It caught you', starved: 'You starved in the dark', thirst: 'You died of thirst' }[p.cause] || 'You died';
+  setTimeout(() => {
+    document.getElementById('overTitle').textContent = title;
+    document.getElementById('overTime').textContent = `You survived ${fmtTime(G.time)}`;
+    document.getElementById('overStats').textContent =
+      `${p.stats.built} things built · ${p.stats.mined} tiles dug · ${p.stats.found} relics and tools found` +
+      (G.time > best ? ' · New best!' : ` · Best ${fmtTime(best)}`);
+    document.getElementById('over').classList.remove('hidden');
+  }, 1600);
+};
+G.pause = (on) => {
+  if (on && G.state === 'play') { G.state = 'pause'; document.getElementById('pause').classList.remove('hidden'); Sound.setMuffled(true); }
+  else if (!on && G.state === 'pause') { G.state = 'play'; document.getElementById('pause').classList.add('hidden'); Sound.setMuffled(false); }
+};
+
+// ---------- per-frame update ----------
+function computeTarget() {
+  const p = G.player, z = G.cam.z;
+  let cx, cy, mouse = false;
+  if (Input.mouseActive()) {
+    const wx = G.cam.x + (Input.mouse.x * G.dpr - G.W / 2) / z, wy = G.cam.y + (Input.mouse.y * G.dpr - G.H / 2) / z;
+    let dx = wx - p.x, dy = wy - p.y;
+    const d = Math.hypot(dx, dy), reach = 84;
+    if (d > reach) { dx *= reach / d; dy *= reach / d; }
+    cx = p.x + dx; cy = p.y + dy; mouse = true;
+  } else {
+    cx = p.x + Math.cos(p.face) * 26; cy = p.y + Math.sin(p.face) * 26;
+  }
+  let tx = Math.floor(cx / TILE), ty = Math.floor(cy / TILE);
+  if (tx === Math.floor(p.x / TILE) && ty === Math.floor(p.y / TILE)) {
+    cx = p.x + Math.cos(p.face) * 36; cy = p.y + Math.sin(p.face) * 36;
+    tx = Math.floor(cx / TILE); ty = Math.floor(cy / TILE);
+  }
+  G.target = { tx, ty, cx, cy, mouse };
+}
+
+function handleActions() {
+  for (const a of Input.actions) {
+    if (a === 'pause') { if (G.state === 'play') G.pause(true); else if (G.state === 'pause') G.pause(false); continue; }
+    if (a === 'blur') { if (G.state === 'play') G.pause(true); continue; }
+    if (a === 'map') { UI.toggleMap(); continue; }
+    if (G.state !== 'play') continue;
+    const p = G.player;
+    if (a === 'prev') G.select(p.sel - 1);
+    else if (a === 'next') G.select(p.sel + 1);
+    else if (a.startsWith('sel')) G.select(+a.slice(3));
+    else if (a === 'eat') p.quickUse('eat');
+    else if (a === 'drink') p.quickUse('drink');
+    else if (a === 'heal') p.quickUse('heal');
+    else if (a === 'flare') p.quickUse('flare');
+  }
+  Input.actions.length = 0;
+}
+
+function update(dt) {
+  const p = G.player, w = G.world;
+  const playing = G.state === 'play';
+  if (playing) {
+    G.time += dt;
+    computeTarget();
+    p.update(dt, Input);
+  }
+  if (playing || G.state === 'dead') for (const m of G.monsters) m.update(dt);
+
+  // creeping dread before it wakes
+  if (playing && !G.warned && G.time > 17) { G.warned = true; G.toast('Something is scratching, far away...', 'dread'); Sound.whisper(0.25, rr(-1, 1)); }
+  // more of them over time
+  if (playing && G.time >= G.nextSpawn && G.monsters.length < 4) {
+    G.nextSpawn += 300;
+    const fl = new FlowField(w);
+    fl.compute(Math.floor(p.x / TILE), Math.floor(p.y / TILE), (i) => (TD[w.t[i]].solid ? Infinity : 1));
+    let best = null, bd = -1;
+    for (const r of G.gen.rooms) { const c = fl.cost[r.cy * w.w + r.cx]; if (c < Infinity && c > bd) { bd = c; best = r; } }
+    if (best) spawnMonster(best.cx * TILE + 16, best.cy * TILE + 16, G.time + 3);
+    G.toast('The ground trembles...', 'dread');
+    Sound.rumble(0.6, 0); G.shake = Math.max(G.shake, 5);
+  }
+
+  // pickups
+  for (let i = G.pickups.length - 1; i >= 0; i--) {
+    const pk = G.pickups[i];
+    if (pk.vz || pk.z > 0) {
+      pk.vz -= 400 * dt; pk.z += pk.vz * dt;
+      const nx = pk.x + pk.vx * dt, ny = pk.y + pk.vy * dt;
+      if (!w.solid(Math.floor(nx / TILE), Math.floor(pk.y / TILE))) pk.x = nx; else pk.vx *= -0.4;
+      if (!w.solid(Math.floor(pk.x / TILE), Math.floor(ny / TILE))) pk.y = ny; else pk.vy *= -0.4;
+      if (pk.z <= 0) { pk.z = 0; if (Math.abs(pk.vz) > 60) pk.vz = -pk.vz * 0.4; else { pk.vz = 0; pk.vx = pk.vy = 0; } }
+    }
+    if (playing && p.alive && pk.z < 3 && dist(pk.x, pk.y, p.x, p.y) < 20) {
+      G.pickups.splice(i, 1);
+      p.give(pk.id, pk.n);
+      const it = ITEMS[pk.id];
+      if (pk.unique) {
+        p.stats.found++;
+        Sound.pickup(true);
+        G.toast(`Found the ${it.name}: ${it.desc.charAt(0).toLowerCase() + it.desc.slice(1)}`, 'gold');
+        G.fx.burst(20, () => ({ x: pk.x, y: pk.y, vx: rr(-80, 80), vy: rr(-80, 80), life: rr(0.5, 1), size: 1.6, col: '#ffd890', glow: true, drag: 2.5 }));
+      } else {
+        Sound.pickup(false);
+        G.floats.add(pk.x, pk.y - 8, `+${pk.n} ${it.name.toLowerCase()}`, '#f0d9a8');
+      }
+      continue;
+    }
+    // glints help you spot loot in the dark
+    if (!pk.glow && Math.random() < dt * (pk.unique ? 2 : 0.35) && dist(pk.x, pk.y, p.x, p.y) < 12 * TILE) {
+      G.fx.add({ x: pk.x + rr(-4, 4), y: pk.y - 3 + rr(-4, 4), life: 0.45, size: pk.unique ? 2.4 : 1.6, size2: 0.2, col: pk.unique ? '#ffd890' : '#ffffff', glow: true, drag: 0, alpha: 0.9 });
+    }
+  }
+
+  // flares
+  for (let i = G.flares.length - 1; i >= 0; i--) {
+    const f = G.flares[i];
+    f.t += dt;
+    const k = Math.exp(-2.4 * dt);
+    f.vx *= k; f.vy *= k;
+    const nx = f.x + f.vx * dt, ny = f.y + f.vy * dt;
+    if (w.solid(Math.floor(nx / TILE), Math.floor(f.y / TILE))) f.vx *= -0.45; else f.x = nx;
+    if (w.solid(Math.floor(f.x / TILE), Math.floor(ny / TILE))) f.vy *= -0.45; else f.y = ny;
+    if (Math.random() < dt * 40) G.fx.add({ x: f.x, y: f.y, vx: rr(-60, 60), vy: rr(-60, 60), life: rr(0.2, 0.5), size: 1.2, col: Math.random() < 0.5 ? '#ff7050' : '#ffd0a0', glow: true, shape: 'l', drag: 3 });
+    if (Math.random() < dt * 8) G.fx.add({ x: f.x, y: f.y, vx: rr(-10, 10), vy: rr(-25, -5), life: rr(1.5, 2.5), size: 4, size2: 18, col: '#5a4a48', alpha: 0.25, drag: 0.5 });
+    if (f.t >= f.life) { G.flares.splice(i, 1); addDecal('scorch', f.x, f.y, 26, 0, 0.8); }
+  }
+
+  // torch embers
+  for (const t of G.torches) if (Math.random() < dt * 5 && dist(t.x, t.y, G.cam.x, G.cam.y) < 20 * TILE) {
+    G.fx.add({ x: t.x + rr(-2, 2), y: t.y - 8, vx: rr(-12, 12), vy: rr(-30, -10), life: rr(0.6, 1.4), size: 1.2, col: '#ffb060', glow: true, drag: 1 });
+  }
+
+  G.fx.update(dt, w, G);
+  G.floats.update(dt);
+
+  // ---- ambience ----
+  G.dripT -= dt;
+  if (G.dripT <= 0) {
+    G.dripT = rr(0.5, 2.2);
+    for (let k = 0; k < 8; k++) {
+      const x = p.x + rr(-9, 9) * TILE, y = p.y + rr(-9, 9) * TILE;
+      if (w.solid(Math.floor(x / TILE), Math.floor(y / TILE))) continue;
+      const d = dist(x, y, p.x, p.y);
+      G.fx.add({ x, y, shape: 'r', size: 1, size2: 9, life: 0.7, col: '#a8c8d8', alpha: 0.55, drag: 0 });
+      G.fx.burst(3, () => ({ x, y, vx: rr(-25, 25), vy: rr(-25, 25), vz: rr(20, 50), g: 300, life: 0.4, size: 1, col: '#b8d8e8', alpha: 0.6 }));
+      if (Sound.ready) Sound.drip(0.12 * clamp(1 - d / (10 * TILE), 0.1, 1), clamp((x - p.x) / (8 * TILE), -1, 1));
+      break;
+    }
+  }
+  // dust motes only show up where light falls
+  G.moteT -= dt;
+  while (G.moteT <= 0) {
+    G.moteT += 0.04;
+    const a = Math.random() * TAU, r = rr(10, 220);
+    G.fx.add({ x: p.x + Math.cos(a) * r, y: p.y + Math.sin(a) * r, vx: rr(-6, 6), vy: rr(-6, 6), life: rr(2.5, 5), size: rr(0.7, 1.4), col: '#e8dcc8', alpha: 0.45, drag: 0.2, fadeIn: 1 });
+  }
+  if (playing) {
+    G.rumbleT -= dt;
+    if (G.rumbleT <= 0) {
+      G.rumbleT = rr(45, 90);
+      Sound.rumble(0.35, rr(-0.6, 0.6)); G.shake = Math.max(G.shake, 2.5);
+      G.fx.burst(30, () => ({ x: p.x + rr(-180, 180), y: p.y + rr(-180, 180), vx: rr(-5, 5), vy: rr(-5, 5), z: rr(30, 80), vz: 0, g: 60, life: rr(1.5, 2.5), size: rr(1, 2.2), col: '#8a7e70', alpha: 0.6, drag: 0.5 }));
+    }
+    G.whisperT -= dt;
+    if (G.whisperT <= 0) { G.whisperT = rr(60, 140); Sound.whisper(0.12, rr(-1, 1)); }
+  }
+
+  // ---- tension: heartbeat, dissonance, flicker ----
+  let nd = Infinity;
+  for (const m of G.monsters) if (m.state !== 'dormant') nd = Math.min(nd, dist(m.x, m.y, p.x, p.y));
+  const tension = playing && p.alive ? clamp(1 - nd / (13 * TILE), 0, 1) : 0;
+  G.tension = tension;
+  Sound.setTension(tension * 0.7);
+  if (tension > 0) {
+    G.hbT -= dt;
+    if (G.hbT <= 0) { G.hbT = lerp(1.15, 0.38, tension); Sound.heartbeat(0.2 + tension * 0.5); G.pulse = 1; }
+  }
+  G.pulse = Math.max(0, G.pulse - dt * 2.5);
+  G.flash = Math.max(0, G.flash - dt * 2.2);
+  G.shake = Math.max(0, G.shake - dt * 18);
+  G.nearDist = nd;
+
+  // ---- camera ----
+  const look = 22;
+  const tx = p.x + Math.cos(p.face) * look + p.vx * 0.12, ty = p.y + Math.sin(p.face) * look + p.vy * 0.12;
+  if (G.state === 'menu') {
+    G.cam.x = p.x + Math.cos(G.menuT * 0.15) * 30; G.cam.y = p.y + Math.sin(G.menuT * 0.12) * 20;
+  } else { G.cam.x = damp(G.cam.x, tx, 5, dt); G.cam.y = damp(G.cam.y, ty, 5, dt); }
+
+  if (playing) UI.update();
+}
+
+// ---------- rendering ----------
+function buildLights(view, camC) {
+  const L = [], w = G.world, p = G.player;
+  const vr = Math.hypot(view.x1 - view.x0, view.y1 - view.y0) / 2;
+  const inView = (x, y, r) => dist(x, y, camC.x, camC.y) < vr + r;
+  const lamp = p.relics.has('lamp') ? 1.4 : 1;
+  let flick = 0.96 + Math.sin(G.time * 13) * 0.02 + Math.sin(G.time * 31) * 0.02;
+  if (G.nearDist < 7 * TILE && G.state === 'play' && Math.random() < 0.3) flick *= rr(0.15, 0.8);
+  if (p.alive) {
+    const fx = p.x + Math.cos(p.face) * 5, fy = p.y + Math.sin(p.face) * 5;
+    L.push({ x: p.x, y: p.y, r: 92 * lamp, i: 0.82 * flick, path: lightPath(w, { x: p.x, y: p.y, r: 92 * lamp, rays: 80, pen: 30 }, markExplored), col: [255, 205, 150], ci: 0.05 });
+    L.push({ x: fx, y: fy, r: 300 * lamp, i: 0.9 * flick, path: lightPath(w, { x: fx, y: fy, r: 300 * lamp, cone: true, dir: p.face, spread: 0.52, rays: 96, pen: 30 }, markExplored), col: [255, 228, 185], ci: 0.07 });
+    L.push({ x: fx, y: fy, r: 320 * lamp, i: 0.55 * flick, path: lightPath(w, { x: fx, y: fy, r: 320 * lamp, cone: true, dir: p.face, spread: 0.24, rays: 48, pen: 30 }), col: null });
+  }
+  for (const t of G.torches) {
+    if (!inView(t.x, t.y, 220)) continue;
+    if (t.ver !== w.version) { t.path = lightPath(w, { x: t.x, y: t.y, r: 210, rays: 110, pen: 26 }); t.ver = w.version; }
+    const f = 0.88 + Math.sin(G.time * 9 + t.seed) * 0.05 + Math.sin(G.time * 23 + t.seed * 2) * 0.05;
+    L.push({ x: t.x, y: t.y, r: 210 * f, i: 0.92, path: t.path, col: [255, 140, 50], ci: 0.17 * f });
+  }
+  for (const c of G.candles) {
+    if (!inView(c.x, c.y, 120)) continue;
+    if (c.ver !== w.version) { c.path = lightPath(w, { x: c.x, y: c.y, r: 115, rays: 64 }); c.ver = w.version; }
+    const f = 0.9 + Math.sin(G.time * 11 + c.seed) * 0.06;
+    L.push({ x: c.x, y: c.y, r: 115 * f, i: 0.8, path: c.path, col: [255, 170, 80], ci: 0.15 });
+  }
+  for (const f of G.flares) {
+    if (!inView(f.x, f.y, 300)) continue;
+    const left = f.life - f.t, fade = clamp(left / 2, 0, 1);
+    const fl = (0.85 + Math.random() * 0.15) * fade;
+    L.push({ x: f.x, y: f.y, r: 280 * fl + 20, i: 0.95 * fl, path: lightPath(w, { x: f.x, y: f.y, r: 300, rays: 110, pen: 26 }), col: [255, 50, 30], ci: 0.28 * fl });
+  }
+  for (const pk of G.pickups) {
+    if (!pk.glow || !inView(pk.x, pk.y, 60)) continue;
+    if (pk.ver !== w.version || pk.z > 0) { pk.path = lightPath(w, { x: pk.x, y: pk.y, r: 50, rays: 32, pen: 8 }); pk.ver = w.version; }
+    L.push({ x: pk.x, y: pk.y, r: 50, i: 0.5, path: pk.path, col: [80, 240, 210], ci: 0.14 });
+  }
+  for (const gt of G.glowTiles) L.push({ x: gt.x, y: gt.y, r: gt.r, i: gt.i, path: null, col: [70, 210, 255], ci: 0.1 });
+  return L;
+}
+
+function drawTiles(view) {
+  const w = G.world, W = w.w, S = TILE + 0.6;
+  const x0 = Math.max(0, Math.floor(view.x0 / TILE)), x1 = Math.min(w.w - 1, Math.floor(view.x1 / TILE));
+  const y0 = Math.max(0, Math.floor(view.y0 / TILE)), y1 = Math.min(w.h - 1, Math.floor(view.y1 / TILE));
+  const wallish = (x, y) => { const d = TD[w.get(x, y)]; return d.solid && !d.onFloor; };
+  const natural = (x, y) => { const d = TD[w.get(x, y)]; return d.solid && !d.onFloor && !d.built; };
+  const glow = G.glowTiles; glow.length = 0;
+  const tOff = G.time * 7;
+  for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+    const i = y * W + x, t = w.t[i], v = w.v[i], d = TD[t], px = x * TILE, py = y * TILE;
+    const sx = (x % BIG) * TEX, sy = (y % BIG) * TEX, bk = Tex.baseOf[t];
+    if (!d.solid || d.onFloor) {
+      ctx.drawImage(Tex.base[bk], sx, sy, TEX, TEX, px, py, S, S);
+      const ft = Tex.feat[t === T.RUBBLE ? T.RUBBLE : T.FLOOR];
+      if (t !== T.WATER) ctx.drawImage(ft[v], px, py, S, S);
+      if (t === T.WATER) {
+        ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = 0.13;
+        const sx = (x * 64 + tOff) % 128, sy = (y * 64 + tOff * 0.6) % 128;
+        ctx.drawImage(Tex.caustic2, sx, sy, 64, 64, px, py, S, S);
+        ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
+      }
+      const e = v % 3;
+      if (wallish(x, y - 1)) { ctx.drawImage(Tex.ov.aoN, px, py, S, S); if (natural(x, y - 1)) ctx.drawImage(Tex.edge.N[e], px, py, S, S); }
+      if (wallish(x, y + 1)) { ctx.drawImage(Tex.ov.aoS, px, py, S, S); if (natural(x, y + 1)) ctx.drawImage(Tex.edge.S[e], px, py, S, S); }
+      if (wallish(x - 1, y)) { ctx.drawImage(Tex.ov.aoW, px, py, S, S); if (natural(x - 1, y)) ctx.drawImage(Tex.edge.W[e], px, py, S, S); }
+      if (wallish(x + 1, y)) { ctx.drawImage(Tex.ov.aoE, px, py, S, S); if (natural(x + 1, y)) ctx.drawImage(Tex.edge.E[e], px, py, S, S); }
+      if (d.solid) ctx.drawImage(Tex.tiles[t][v], px, py, S, S);
+    } else {
+      if (bk) { ctx.drawImage(Tex.base[bk], sx, sy, TEX, TEX, px, py, S, S); ctx.drawImage(Tex.feat[t][v], px, py, S, S); }
+      else ctx.drawImage(Tex.tiles[t][v], px, py, S, S);
+      if (!wallish(x, y + 1)) ctx.drawImage(Tex.ov.face, px, py, S, S);
+      if (!wallish(x, y - 1)) ctx.drawImage(Tex.ov.rim, px, py, S, S);
+      if (!wallish(x - 1, y)) ctx.drawImage(Tex.ov.sideL, px, py, S, S);
+      if (!wallish(x + 1, y)) ctx.drawImage(Tex.ov.sideR, px, py, S, S);
+    }
+    if (d.solid && w.hp[i] < w.maxhp[i]) {
+      const r = w.hp[i] / w.maxhp[i];
+      ctx.drawImage(Tex.cracks[r < 0.3 ? 2 : r < 0.65 ? 1 : 0], px, py, S, S);
+    }
+    if (d.glow && (!wallish(x, y + 1) || !wallish(x, y - 1) || !wallish(x - 1, y) || !wallish(x + 1, y))) {
+      glow.push({ x: px + 16, y: py + 16, r: t === T.W_CRYSTAL ? 90 : 58, i: t === T.W_CRYSTAL ? 0.5 : 0.32 });
+    }
+  }
+  // the tile you are mining cracks up as you dig
+  const p = G.player;
+  if (p.mineIdx >= 0) {
+    const t = w.t[p.mineIdx], d = TD[t];
+    if (d.solid) {
+      const r = p.mineProg / d.mine, mx = (p.mineIdx % W) * TILE, my = ((p.mineIdx / W) | 0) * TILE;
+      ctx.drawImage(Tex.cracks[r > 0.66 ? 2 : r > 0.33 ? 1 : 0], mx, my, S, S);
+    }
+  }
+}
+
+function drawWorldObjects(view) {
+  const inV = (x, y, m = 40) => x > view.x0 - m && x < view.x1 + m && y > view.y0 - m && y < view.y1 + m;
+  // decals
+  for (const d of G.decals) {
+    if (!inV(d.x, d.y)) continue;
+    if (d.text) {
+      ctx.save(); ctx.translate(d.x, d.y); ctx.rotate(d.rot);
+      ctx.font = 'italic bold 8px Georgia, serif'; ctx.textAlign = 'center';
+      ctx.fillStyle = 'rgba(90,10,8,0.85)'; ctx.fillText(d.text, 0, 3);
+      ctx.fillStyle = 'rgba(150,20,14,0.5)'; ctx.fillText(d.text, -0.4, 2.6);
+      ctx.restore();
+      continue;
+    }
+    ctx.globalAlpha = d.a;
+    ctx.save(); ctx.translate(d.x, d.y); ctx.rotate(d.rot);
+    ctx.drawImage(d.img, -d.s / 2, -d.s / 2, d.s, d.s);
+    ctx.restore();
+  }
+  ctx.globalAlpha = 1;
+  // traps
+  for (const tr of G.traps) {
+    if (!inV(tr.x, tr.y)) continue;
+    ctx.save(); ctx.translate(tr.x, tr.y);
+    ctx.globalAlpha = tr.armed ? 1 : 0.6;
+    ctx.drawImage(Tex.icon.b_trap, -11, -12, 22, 22);
+    ctx.restore();
+  }
+  ctx.globalAlpha = 1;
+  // torches and candles (bodies; flames are drawn after the darkness)
+  for (const t of G.torches) {
+    if (!inV(t.x, t.y)) continue;
+    ctx.fillStyle = 'rgba(0,0,0,0.5)'; ctx.beginPath(); ctx.ellipse(t.x + 2, t.y + 3, 5, 3, 0, 0, TAU); ctx.fill();
+    ctx.strokeStyle = '#4a2e16'; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(t.x, t.y + 2); ctx.lineTo(t.x, t.y - 7); ctx.stroke();
+    ctx.fillStyle = '#2a2420'; ctx.fillRect(t.x - 2.5, t.y - 9, 5, 3);
+  }
+  for (const c of G.candles) {
+    if (!inV(c.x, c.y)) continue;
+    ctx.fillStyle = 'rgba(0,0,0,0.5)'; ctx.beginPath(); ctx.ellipse(c.x + 1, c.y + 2, 4, 2.5, 0, 0, TAU); ctx.fill();
+    ctx.fillStyle = '#d8cfb8'; ctx.beginPath(); ctx.arc(c.x, c.y, 2.8, 0, TAU); ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,240,0.5)'; ctx.beginPath(); ctx.arc(c.x - 0.8, c.y - 0.8, 1, 0, TAU); ctx.fill();
+  }
+  // flares (body)
+  for (const f of G.flares) {
+    if (!inV(f.x, f.y)) continue;
+    ctx.save(); ctx.translate(f.x, f.y); ctx.rotate(f.t * 0.3 + Math.atan2(f.vy, f.vx));
+    ctx.fillStyle = '#a3241a'; ctx.fillRect(-5, -1.5, 10, 3);
+    ctx.restore();
+  }
+  // pickups
+  for (const pk of G.pickups) {
+    if (!inV(pk.x, pk.y)) continue;
+    const s = pk.unique ? 20 : pk.glow ? 13 : 15;
+    const b = pk.glow ? 0 : Math.sin(G.time * 2.5 + pk.bob) * 1.2;
+    ctx.fillStyle = 'rgba(0,0,0,0.45)';
+    ctx.beginPath(); ctx.ellipse(pk.x + 1, pk.y + 4, s * 0.38, s * 0.18, 0, 0, TAU); ctx.fill();
+    ctx.drawImage(Tex.icon[pk.id], pk.x - s / 2, pk.y - s / 2 - pk.z - 2 + b, s, s);
+  }
+}
+
+function drawEmissive(view) {
+  const t = G.time, p = G.player;
+  ctx.globalCompositeOperation = 'lighter';
+  const flame = (x, y, size, seed) => {
+    const f = 0.85 + Math.sin(t * 14 + seed) * 0.1 + Math.random() * 0.08;
+    const g = ctx.createRadialGradient(x, y, 0, x, y, 14 * size * f);
+    g.addColorStop(0, 'rgba(255,170,70,0.75)'); g.addColorStop(1, 'rgba(255,80,10,0)');
+    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, 14 * size * f, 0, TAU); ctx.fill();
+    ctx.fillStyle = 'rgba(255,190,90,0.9)';
+    ctx.beginPath(); ctx.ellipse(x, y - 1.5 * size, 2.4 * size * f, 4 * size * f, Math.sin(t * 6 + seed) * 0.2, 0, TAU); ctx.fill();
+    ctx.fillStyle = 'rgba(255,250,210,0.95)';
+    ctx.beginPath(); ctx.ellipse(x, y - 0.8 * size, 1.1 * size, 2 * size * f, 0, 0, TAU); ctx.fill();
+  };
+  for (const tc of G.torches) if (tc.x > view.x0 - 30 && tc.x < view.x1 + 30 && tc.y > view.y0 - 30 && tc.y < view.y1 + 30) flame(tc.x, tc.y - 10, 1.1, tc.seed);
+  for (const c of G.candles) if (c.x > view.x0 - 30 && c.x < view.x1 + 30 && c.y > view.y0 - 30 && c.y < view.y1 + 30) flame(c.x, c.y - 3, 0.55, c.seed);
+  for (const f of G.flares) {
+    const k = clamp((f.life - f.t) / 2, 0, 1) * (0.8 + Math.random() * 0.2);
+    const g = ctx.createRadialGradient(f.x, f.y, 0, f.x, f.y, 26);
+    g.addColorStop(0, `rgba(255,120,90,${0.9 * k})`); g.addColorStop(1, 'rgba(255,0,0,0)');
+    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(f.x, f.y, 26, 0, TAU); ctx.fill();
+    ctx.fillStyle = `rgba(255,240,220,${k})`; ctx.beginPath(); ctx.arc(f.x, f.y, 2.2, 0, TAU); ctx.fill();
+  }
+  for (const pk of G.pickups) {
+    if (!pk.glow || pk.x < view.x0 || pk.x > view.x1 || pk.y < view.y0 || pk.y > view.y1) continue;
+    const a = 0.35 + Math.sin(t * 2 + pk.bob) * 0.12;
+    ctx.globalAlpha = a; ctx.drawImage(Tex.icon.glowcap, pk.x - 7, pk.y - 9, 14, 14); ctx.globalAlpha = 1;
+  }
+  for (const gt of G.glowTiles) {
+    if (Math.random() < 0.02) G.fx.add({ x: gt.x + rr(-14, 14), y: gt.y + rr(-14, 14), life: 0.6, size: 1.8, size2: 0.2, col: '#bff8ff', glow: true, drag: 0 });
+  }
+  ctx.globalCompositeOperation = 'source-over';
+  // eyes in the dark: only if it could see you too
+  for (const m of G.monsters) {
+    if (m.state === 'dormant') continue;
+    const d = dist(m.x, m.y, p.x, p.y);
+    if (d < 18 * TILE && G.world.los(p.x, p.y, m.x, m.y)) m.drawEyes(ctx);
+  }
+}
+
+function drawTarget() {
+  if (G.state !== 'play' || !G.target || !G.player.alive) return;
+  const { tx, ty } = G.target, w = G.world, p = G.player;
+  const t = w.get(tx, ty), d = TD[t], b = BUILDS[p.sel];
+  const px = tx * TILE, py = ty * TILE;
+  const canBuild = !d.solid && t !== T.WATER && !G.objectAt(tx, ty) && p.canAfford(b.cost) && p.H.tier >= b.req && !w.circleHitsTile(p.x, p.y, p.r + 1, tx, ty);
+  if (canBuild && b.tile !== undefined) {
+    ctx.globalAlpha = 0.28; ctx.drawImage(Tex.tiles[b.tile][0], px, py, TILE, TILE); ctx.globalAlpha = 1;
+  }
+  const pulse = 0.55 + Math.sin(G.time * 6) * 0.2;
+  ctx.strokeStyle = d.solid ? `rgba(150,205,255,${pulse})` : canBuild ? `rgba(255,215,150,${pulse})` : `rgba(255,110,90,${pulse * 0.8})`;
+  ctx.lineWidth = 1;
+  ctx.setLineDash([4, 3]); ctx.lineDashOffset = -G.time * 12;
+  ctx.strokeRect(px + 1, py + 1, TILE - 2, TILE - 2);
+  ctx.setLineDash([]);
+  if (p.mineIdx === ty * w.w + tx && d.solid) {
+    const r = clamp(p.mineProg / d.mine, 0, 1);
+    ctx.strokeStyle = 'rgba(255,240,210,0.9)'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(px + 16, py + 16, 7, -Math.PI / 2, -Math.PI / 2 + r * TAU); ctx.stroke();
+  }
+}
+
+function render() {
+  const W = G.W, H = G.H, z = G.cam.z;
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H);
+  if (!G.world) return;
+  const sh = G.shake;
+  const cam = { x: G.cam.x + (Math.random() - 0.5) * sh, y: G.cam.y + (Math.random() - 0.5) * sh, z };
+  const view = { x0: cam.x - W / 2 / z - 40, x1: cam.x + W / 2 / z + 40, y0: cam.y - H / 2 / z - 40, y1: cam.y + H / 2 / z + 40 };
+  ctx.setTransform(z, 0, 0, z, W / 2 - cam.x * z, H / 2 - cam.y * z);
+  drawTiles(view);
+  drawWorldObjects(view);
+  G.fx.draw(ctx, false, view);
+  for (const m of G.monsters) if (m.x > view.x0 - 60 && m.x < view.x1 + 60 && m.y > view.y0 - 60 && m.y < view.y1 + 60) m.draw(ctx);
+  if (G.player.alive) G.player.draw(ctx);
+
+  const lights = buildLights(view, cam);
+  lighting.render(ctx, W, H, cam, lights, 'rgb(3,3,6)');
+
+  ctx.setTransform(z, 0, 0, z, W / 2 - cam.x * z, H / 2 - cam.y * z);
+  drawEmissive(view);
+  G.fx.draw(ctx, true, view);
+  drawTarget();
+  G.floats.draw(ctx);
+
+  // screen-space effects
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.drawImage(G.vig, 0, 0);
+  const p = G.player;
+  const red = Math.max(G.flash * 0.9, (G.tension || 0) * 0.35 * (0.5 + G.pulse * 0.5), p.alive && p.hp < 30 ? (0.25 + Math.sin(G.time * 4) * 0.1) : 0, G.state === 'dead' ? 0.6 : 0);
+  if (red > 0.01) { ctx.globalAlpha = Math.min(1, red); ctx.drawImage(G.vigRed, 0, 0); ctx.globalAlpha = 1; }
+  if (G.flash > 0.4) { ctx.fillStyle = `rgba(120,0,0,${(G.flash - 0.4) * 0.35})`; ctx.fillRect(0, 0, W, H); }
+  // film grain
+  ctx.globalAlpha = 0.05;
+  ctx.fillStyle = G.grainPat;
+  const ox = Math.random() * 160, oy = Math.random() * 160;
+  ctx.translate(-ox, -oy); ctx.fillRect(0, 0, W + 160, H + 160);
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.globalAlpha = 1;
+}
+
+// ---------- loop ----------
+let last = performance.now();
+G.menuT = 0;
+function frame(now) {
+  const dt = Math.min(0.05, (now - last) / 1000);
+  last = now;
+  handleActions();
+  Input.poll();
+  if (G.state === 'menu') { G.menuT += dt; update(dt); }
+  else if (G.state === 'play' || G.state === 'dead') update(dt);
+  render();
+  requestAnimationFrame(frame);
+}
+
+function startGame(fresh) {
+  Sound.init();
+  if (fresh) newGame((Math.random() * 1e9) | 0);
+  document.getElementById('menu').classList.add('hidden');
+  document.getElementById('over').classList.add('hidden');
+  document.getElementById('pause').classList.add('hidden');
+  UI.els.hud.classList.remove('hidden');
+  document.body.classList.add('playing');
+  Sound.setMuffled(false);
+  G.state = 'play';
+  UI.dirty = true;
+  G.toast('Find water, food and better tools. Do not let it catch you.', '');
+}
+
+function boot() {
+  buildTextures();
+  // a wider copy of the caustics so any 64px window can be sampled without wrapping
+  const c2 = mkCan(192), g2 = c2.getContext('2d');
+  for (const [x, y] of [[0, 0], [128, 0], [0, 128], [128, 128]]) g2.drawImage(Tex.caustic, x, y);
+  Tex.caustic2 = c2;
+  G.grainPat = ctx.createPattern(Tex.grain, 'repeat');
+  Input.init(canvas);
+  UI.init();
+  resize();
+  addEventListener('resize', resize);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) G.pause(true); });
+  newGame((Math.random() * 1e9) | 0);
+  try { const b = +localStorage.getItem('rob_best'); if (b) document.getElementById('best').textContent = `Your best: ${fmtTime(b)}`; } catch (_) {}
+  document.getElementById('btnStart').addEventListener('click', () => startGame(false));
+  document.getElementById('btnResume').addEventListener('click', () => G.pause(false));
+  document.getElementById('btnRestart').addEventListener('click', () => startGame(true));
+  document.getElementById('btnAgain').addEventListener('click', () => startGame(true));
+  requestAnimationFrame(frame);
+}
+boot();
