@@ -351,10 +351,8 @@ class Monster {
     this.lastSeen = -99; this.sees = false; this.attackCd = 0; this.stunT = 0;
     this.rage = 0; this.screechCd = 0; this.growlT = rr(3, 6); this.senseT = rr(8, 14); this.speedNow = 0;
     this.stateT = 0; this.mouth = 0; this.breakT = 0; this.lunge = 0; this.directBlock = 0; this.stuckT = 0;
-    this.legs = [
-      { a: 0.6, g: 0 }, { a: 1.45, g: 1 }, { a: 2.4, g: 0 },
-      { a: -0.6, g: 1 }, { a: -1.45, g: 0 }, { a: -2.4, g: 1 },
-    ].map((l) => ({ ...l, fx: x + Math.cos(this.face + l.a) * 24, fy: y + Math.sin(this.face + l.a) * 24, sx: 0, sy: 0, tx: 0, ty: 0, t: 1 }));
+    // humanoid body: walk cycle, how far the arms reach out for you, head twitches, which arm swipes
+    this.gait = 0; this.gaitAmp = 0; this.reach = 0; this.twitchT = 0; this.twitchA = 0; this.swipe = 0;
     // cost of a tile = time to get through it, in "tiles walked" (one tile takes about 0.28 s at hunting speed)
     this.costFn = (i) => {
       const t = G.world.t[i], d = TD[t];
@@ -522,7 +520,7 @@ class Monster {
     // ---- attack ----
     if (p.alive && pd < this.r + p.r + 5) {
       if (this.attackCd <= 0) {
-        this.attackCd = 1.0; this.mouth = 1;
+        this.attackCd = 1.0; this.mouth = 1; this.swipe = Math.random() < 0.5 ? 0 : 1;
         const v = this.audio();
         Sound.bite(0.7, v.pan);
         p.hurt(20 + this.minutes() * 2.5, this.x, this.y, 'monster');
@@ -589,103 +587,165 @@ class Monster {
   }
 
   updateLegs(dt) {
-    const moving = Math.hypot(this.vx, this.vy) > 8;
-    const anyMoving = [false, false];
-    for (const l of this.legs) if (l.t < 1) anyMoving[l.g] = true;
-    for (const l of this.legs) {
-      const a = this.face + l.a;
-      const reach = 25 + (Math.abs(l.a) > 2 ? 2 : 0);
-      const ix = this.x + Math.cos(a) * reach + this.vx * 0.13, iy = this.y + Math.sin(a) * reach + this.vy * 0.13;
-      if (l.t >= 1) {
-        const far = dist(l.fx, l.fy, ix, iy);
-        if ((far > 15 || (!moving && far > 9)) && !anyMoving[1 - l.g]) {
-          l.sx = l.fx; l.sy = l.fy; l.tx = ix; l.ty = iy; l.t = 0; anyMoving[l.g] = true;
-        }
-      } else {
-        l.t = Math.min(1, l.t + dt * (6 + this.speedNow * 0.04 || 8));
-        const e = easeOut(l.t);
-        l.fx = lerp(l.sx, l.tx, e); l.fy = lerp(l.sy, l.ty, e);
-        if (l.t >= 1) {
-          const v = this.audio();
-          if (v.vol > 0.02) Sound.mStep(v.vol * 0.55, v.pan);
-        }
-      }
+    // walk cycle: one footstep every half turn of the gait phase
+    const p = G.player, sp = Math.hypot(this.vx, this.vy);
+    const before = Math.floor(this.gait / Math.PI);
+    this.gait += (sp * dt) / 13;
+    this.gaitAmp = damp(this.gaitAmp, clamp(sp / 70, 0, 1), 8, dt);
+    if (Math.floor(this.gait / Math.PI) !== before && sp > 8) {
+      const v = this.audio();
+      if (v.vol > 0.02) Sound.mStep(v.vol * 0.6, v.pan);
     }
+    // arms stretch out toward you when it is close and hunting
+    const want = (this.state === 'hunt' && dist(this.x, this.y, p.x, p.y) < 5 * TILE) || this.mouth > 0 ? 1 : 0;
+    this.reach = damp(this.reach, want, 6, dt);
+    // the head jerks now and then
+    this.twitchT -= dt;
+    if (this.twitchT <= -0.2 && Math.random() < dt * (this.state === 'hunt' ? 0.5 : 1.2)) { this.twitchT = rr(0.12, 0.4); this.twitchA = rr(-0.7, 0.7); }
+  }
+
+  // limb positions in the monster's own frame (x = forward, y = to its right)
+  pose() {
+    const t = G.time, amp = this.gaitAmp, sw = Math.sin(this.gait);
+    const foot = [-2 + sw * 9 * amp, -2 - sw * 9 * amp];
+    const hand = [];
+    for (let k = 0; k < 2; k++) {
+      const s = k ? 1 : -1;
+      // long arms hang forward and swing against the leg on the same side
+      let x = 11 + (k ? sw : -sw) * 6 * amp + Math.sin(t * 2.1 + k) * 1.2, y = s * 14.5;
+      x = lerp(x, 25, this.reach); y = lerp(y, s * 8.5, this.reach);
+      let ext = this.reach; // seen from above, a hanging arm looks short; it stretches out when it reaches or strikes
+      if (this.breaking >= 0) { const hit = Math.max(0, Math.sin(t * 11 + k * Math.PI)); x = 12 + hit * 15; y = s * (12 - hit * 5); ext = hit; }
+      if (this.mouth > 0 && this.swipe === k) {
+        const e = Math.min(1, (1 - this.mouth) * 1.8), wgt = Math.min(1, this.mouth * 3);
+        x = lerp(x, lerp(5, 27, e), wgt); y = lerp(y, lerp(s * 21, -s * 4, e), wgt); ext = lerp(ext, 1, wgt);
+      }
+      hand.push([x, y, ext]);
+    }
+    const hx = 10 + this.reach * 2.5 + Math.sin(t * 3.2) * 0.4;
+    return { foot, hand, hx, ha: this.twitchT > 0 ? this.twitchA : Math.sin(t * 0.9 + this.id) * 0.08 };
   }
 
   draw(ctx) {
     if (this.state === 'dormant') return;
-    const t = G.time;
-    const f = this.face, cf = Math.cos(f), sf = Math.sin(f);
+    const t = G.time, f = this.face, cf = Math.cos(f), sf = Math.sin(f);
     const bx = this.x + cf * this.lunge, by = this.y + sf * this.lunge;
+    const P = this.pose();
     ctx.save();
-    // shadow
-    ctx.fillStyle = 'rgba(0,0,0,0.5)';
-    ctx.beginPath(); ctx.ellipse(bx + 2, by + 4, 22, 16, f, 0, TAU); ctx.fill();
-    // legs: two-bone IK, knees bend outward
-    for (const l of this.legs) {
-      const ha = f + l.a * 0.45;
-      const hx = bx + Math.cos(ha) * 8, hy = by + Math.sin(ha) * 8;
-      let lx = l.fx - hx, ly = l.fy - hy, d = Math.hypot(lx, ly) || 1;
-      const L = 18, dd = Math.min(d, L * 2 - 0.5);
-      const ux = lx / d, uy = ly / d;
-      const h = Math.sqrt(Math.max(0, L * L - (dd / 2) ** 2));
-      let nx = -uy, ny = ux;
-      const mx = hx + ux * dd / 2, my = hy + uy * dd / 2;
-      if ((mx - bx) * nx + (my - by) * ny < 0) { nx = -nx; ny = -ny; }
-      const kx = mx + nx * h, ky = my + ny * h;
-      const lift = l.t < 1 ? Math.sin(l.t * Math.PI) * 3 : 0;
-      ctx.strokeStyle = '#0b0807'; ctx.lineCap = 'round';
-      ctx.lineWidth = 3.6; ctx.beginPath(); ctx.moveTo(hx, hy); ctx.lineTo(kx, ky - lift); ctx.stroke();
-      ctx.lineWidth = 2.2; ctx.beginPath(); ctx.moveTo(kx, ky - lift); ctx.lineTo(l.fx, l.fy - lift); ctx.stroke();
-      ctx.strokeStyle = 'rgba(160,130,120,0.18)'; ctx.lineWidth = 1;
-      ctx.beginPath(); ctx.moveTo(hx, hy); ctx.lineTo(kx, ky - lift); ctx.lineTo(l.fx, l.fy - lift); ctx.stroke();
-      ctx.fillStyle = '#1a1210'; ctx.beginPath(); ctx.arc(kx, ky - lift, 2, 0, TAU); ctx.fill();
-    }
-    // trailing tendrils
-    for (let i = 0; i < 3; i++) {
-      const rx = bx - cf * 14, ry = by - sf * 14;
-      const sway = Math.sin(t * 3 + i * 2.1) * 9, len = 20 + i * 4;
-      const ex = rx - cf * len + -sf * (sway + (i - 1) * 7), ey = ry - sf * len + cf * (sway + (i - 1) * 7);
-      const cx = rx - cf * len * 0.5 + -sf * sway * 0.3, cy = ry - sf * len * 0.5 + cf * sway * 0.3;
-      ctx.strokeStyle = '#0a0706'; ctx.lineWidth = 3 - i * 0.6;
-      ctx.beginPath(); ctx.moveTo(rx, ry); ctx.quadraticCurveTo(cx, cy, ex, ey); ctx.stroke();
-    }
-    // body
+    ctx.fillStyle = 'rgba(0,0,0,0.38)';
+    ctx.beginPath(); ctx.ellipse(bx + 2, by + 4, 13, 17, f, 0, TAU); ctx.fill();
     ctx.translate(bx, by); ctx.rotate(f);
-    const breathe = 1 + Math.sin(t * 3.2) * 0.04;
-    ctx.beginPath();
-    for (let i = 0; i <= 16; i++) {
-      const a = (i / 16) * TAU;
-      const j = 1 + Math.sin(t * 8 + i * 2.7) * 0.05 + Math.sin(t * 13 + i) * 0.03;
-      const px = Math.cos(a) * 17 * j * breathe, py = Math.sin(a) * 11.5 * j * breathe;
-      if (i) ctx.lineTo(px, py); else ctx.moveTo(px, py);
+    ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+
+    // legs and bare clawed feet
+    for (let k = 0; k < 2; k++) {
+      const s = k ? 1 : -1, fx = P.foot[k], fy = s * 7.5;
+      ctx.strokeStyle = '#15110f'; ctx.lineWidth = 5.4;
+      ctx.beginPath(); ctx.moveTo(-5, s * 5); ctx.lineTo(fx, fy); ctx.stroke();
+      ctx.strokeStyle = '#5b554e'; ctx.lineWidth = 3.4;
+      ctx.beginPath(); ctx.moveTo(-5, s * 5); ctx.lineTo(fx, fy); ctx.stroke();
+      ctx.fillStyle = '#3d3833'; ctx.beginPath(); ctx.ellipse(fx + 1.5, fy, 4.4, 2.5, 0, 0, TAU); ctx.fill();
+      ctx.strokeStyle = '#d9d0c0'; ctx.lineWidth = 0.8;
+      for (let c = -1; c <= 1; c++) { ctx.beginPath(); ctx.moveTo(fx + 5, fy + c * 1.3); ctx.lineTo(fx + 8, fy + c * 1.9); ctx.stroke(); }
     }
-    const gr = ctx.createRadialGradient(-3, -3, 1, 0, 0, 18);
-    gr.addColorStop(0, '#2a1e1b'); gr.addColorStop(0.6, '#140e0c'); gr.addColorStop(1, '#050303');
-    ctx.fillStyle = gr; ctx.fill();
-    // ribs / spine
-    ctx.strokeStyle = 'rgba(120,95,85,0.35)'; ctx.lineWidth = 1;
-    for (let i = -2; i <= 2; i++) { ctx.beginPath(); ctx.moveTo(i * 4.5, -6); ctx.quadraticCurveTo(i * 4.5 - 2, 0, i * 4.5, 6); ctx.stroke(); }
-    ctx.fillStyle = '#3a2c28';
-    for (let i = 0; i < 5; i++) { ctx.beginPath(); ctx.moveTo(-12 + i * 5, -1.2); ctx.lineTo(-15 + i * 5, 0); ctx.lineTo(-12 + i * 5, 1.2); ctx.fill(); }
-    // wet sheen
-    ctx.fillStyle = 'rgba(200,170,160,0.08)'; ctx.beginPath(); ctx.ellipse(-2, -4, 9, 3, 0, 0, TAU); ctx.fill();
-    // head
-    ctx.fillStyle = '#120c0a';
-    ctx.beginPath(); ctx.ellipse(16, 0, 8, 7, 0, 0, TAU); ctx.fill();
+
+    // hunched, starved torso seen from above
+    const heave = Math.sin(t * 3.2) * 0.5;
+    const gr = ctx.createRadialGradient(-1, -2, 1, -2, 0, 17);
+    gr.addColorStop(0, '#a29b90'); gr.addColorStop(0.55, '#66605a'); gr.addColorStop(1, '#25211e');
+    ctx.fillStyle = gr; ctx.strokeStyle = '#120f0d'; ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(-11, 0);
+    ctx.bezierCurveTo(-11, -9, -6, -12.5 - heave, 0, -13.5 - heave);
+    ctx.bezierCurveTo(4.5, -14, 6, -9, 5, -4);
+    ctx.quadraticCurveTo(6.5, 0, 5, 4);
+    ctx.bezierCurveTo(6, 9, 4.5, 14, 0, 13.5 + heave);
+    ctx.bezierCurveTo(-6, 12.5 + heave, -11, 9, -11, 0);
+    ctx.fill(); ctx.stroke();
+    // shoulder blades, ribs and the knobs of the spine
+    ctx.strokeStyle = 'rgba(25,20,18,0.55)'; ctx.lineWidth = 1.1;
+    for (const s of [-1, 1]) {
+      ctx.beginPath(); ctx.moveTo(1, s * 3); ctx.quadraticCurveTo(-3, s * 8.5, -7, s * 5); ctx.stroke();
+      for (let r = 0; r < 3; r++) { ctx.beginPath(); ctx.moveTo(-6 - r * 1.6, s * 2); ctx.quadraticCurveTo(-7 - r * 1.6, s * 6, -5.5 - r * 1.8, s * (8.5 - r)); ctx.stroke(); }
+    }
+    for (let i = 0; i < 6; i++) {
+      const vx = 3 - i * 2.6;
+      ctx.fillStyle = 'rgba(20,16,14,0.6)'; ctx.beginPath(); ctx.ellipse(vx - 0.4, 0.4, 1.4, 1.1, 0, 0, TAU); ctx.fill();
+      ctx.fillStyle = '#c4bcae'; ctx.beginPath(); ctx.ellipse(vx, 0, 1.2, 0.9, 0, 0, TAU); ctx.fill();
+    }
+
+    // long arms: two bones, elbows bending outward, hooked claws
+    for (let k = 0; k < 2; k++) {
+      const s = k ? 1 : -1, sx = 1.5, sy = s * 11.5;
+      const [hx, hy, ext] = P.hand[k];
+      const sc = lerp(0.62, 1, ext), L1 = 12.5 * sc, L2 = 13.5 * sc;
+      let dx = hx - sx, dy = hy - sy, d = Math.hypot(dx, dy) || 1;
+      const dd = Math.min(d, L1 + L2 - 0.5), ux = dx / d, uy = dy / d;
+      const ex0 = sx + ux * dd, ey0 = sy + uy * dd; // where the hand can actually reach
+      const a = (L1 * L1 - L2 * L2 + dd * dd) / (2 * dd), h = Math.sqrt(Math.max(0, L1 * L1 - a * a));
+      let nx = -uy, ny = ux;
+      if (ny * s < 0) { nx = -nx; ny = -ny; }
+      const elx = sx + ux * a + nx * h, ely = sy + uy * a + ny * h;
+      ctx.strokeStyle = '#15110f'; ctx.lineWidth = 5.6;
+      ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(elx, ely); ctx.lineTo(ex0, ey0); ctx.stroke();
+      ctx.strokeStyle = '#7a736a'; ctx.lineWidth = 3.6;
+      ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(elx, ely); ctx.stroke();
+      ctx.lineWidth = 2.8; ctx.beginPath(); ctx.moveTo(elx, ely); ctx.lineTo(ex0, ey0); ctx.stroke();
+      ctx.fillStyle = '#8a8378'; ctx.beginPath(); ctx.arc(elx, ely, 1.7, 0, TAU); ctx.fill();
+      // hand and claws, pointing along the forearm
+      const fa = Math.atan2(ey0 - ely, ex0 - elx);
+      ctx.fillStyle = '#4a443e'; ctx.beginPath(); ctx.ellipse(ex0, ey0, 3.2, 2.6, fa, 0, TAU); ctx.fill();
+      for (let c = 0; c < 4; c++) {
+        const ca = fa + (c - 1.5) * 0.32, cl = 7.5 + (c === 1 || c === 2 ? 1.5 : 0);
+        const tx = ex0 + Math.cos(ca) * cl, ty = ey0 + Math.sin(ca) * cl;
+        ctx.strokeStyle = '#1a1512'; ctx.lineWidth = 1.6;
+        ctx.beginPath(); ctx.moveTo(ex0, ey0); ctx.quadraticCurveTo(ex0 + Math.cos(ca) * cl * 0.6, ey0 + Math.sin(ca) * cl * 0.6 + s * 1.2, tx, ty); ctx.stroke();
+        ctx.strokeStyle = '#e4dccb'; ctx.lineWidth = 0.8;
+        ctx.beginPath(); ctx.moveTo(ex0 + Math.cos(ca) * cl * 0.45, ey0 + Math.sin(ca) * cl * 0.45); ctx.lineTo(tx, ty); ctx.stroke();
+      }
+    }
+
+    // head: lank black hair hanging back over the shoulders, a pale face just showing in front
+    ctx.save(); ctx.translate(P.hx, 0); ctx.rotate(P.ha);
+    // a matted clump of hair hanging down the back of the neck, a few loose strands
+    const hs = Math.sin(t * 2.4) * 0.8;
+    ctx.fillStyle = '#0c0a09';
+    ctx.beginPath(); ctx.moveTo(1, -5.2);
+    ctx.quadraticCurveTo(-6, -6.5, -9.5 + hs, -3); ctx.lineTo(-8 + hs, -1.2); ctx.lineTo(-10.5 + hs, 0.4);
+    ctx.lineTo(-8.2 + hs, 1.8); ctx.quadraticCurveTo(-6, 6.5, 1, 5.2); ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = '#0c0a09'; ctx.lineWidth = 0.9;
+    for (let i = 0; i < 4; i++) {
+      const y0 = (i - 1.5) * 2.6, sway = Math.sin(t * 2.4 + i * 1.7) * 1.5;
+      ctx.beginPath(); ctx.moveTo(-6, y0); ctx.quadraticCurveTo(-9, y0 * 1.3 + sway, -12.5 - (i % 2) * 1.5, y0 * 1.5 + sway * 1.4); ctx.stroke();
+    }
+    const hg = ctx.createRadialGradient(3, 0, 0.5, 1, 0, 7);
+    hg.addColorStop(0, '#c9c1b2'); hg.addColorStop(0.6, '#8a8276'); hg.addColorStop(1, '#3a3530');
+    ctx.fillStyle = hg; ctx.beginPath(); ctx.ellipse(1, 0, 6.5, 5.4, 0, 0, TAU); ctx.fill();
+    ctx.fillStyle = 'rgba(12,10,9,0.94)';
+    ctx.beginPath(); ctx.ellipse(-0.8, 0, 5.4, 5.6, 0, 0, TAU); ctx.fill();
+    ctx.fillStyle = '#0a0706';
+    for (const s of [-1, 1]) { ctx.beginPath(); ctx.ellipse(4.4, s * 2.3, 1.7, 1.3, 0, 0, TAU); ctx.fill(); }
     if (this.mouth > 0 || this.breaking >= 0) {
-      const o = Math.max(this.mouth, this.breaking >= 0 ? 0.5 + Math.sin(t * 20) * 0.3 : 0);
-      ctx.fillStyle = '#4a0806';
-      ctx.beginPath(); ctx.ellipse(21, 0, 3 + o * 3, 3 + o * 4, 0, 0, TAU); ctx.fill();
+      // the jaw drops far too wide
+      const o = Math.max(this.mouth, this.breaking >= 0 ? 0.4 + Math.sin(t * 20) * 0.25 : 0);
+      ctx.fillStyle = '#3a0605'; ctx.beginPath(); ctx.ellipse(7 + o * 1.5, 0, 1.6 + o * 2.4, 2 + o * 1.8, 0, 0, TAU); ctx.fill();
       ctx.fillStyle = '#d8cfc0';
-      for (let i = 0; i < 6; i++) { const a = (i / 6) * TAU; const tx = 21 + Math.cos(a) * (3 + o * 3), ty = Math.sin(a) * (3 + o * 4); ctx.beginPath(); ctx.moveTo(tx, ty); ctx.lineTo(21 + Math.cos(a) * (1 + o), Math.sin(a) * (1 + o * 2)); ctx.lineTo(tx + Math.cos(a + 1.6) * 1.2, ty + Math.sin(a + 1.6) * 1.2); ctx.fill(); }
+      for (let i = 0; i < 5; i++) {
+        const yy = (i - 2) * (0.9 + o * 0.7);
+        ctx.beginPath(); ctx.moveTo(6 + o * 1.5, yy - 0.5); ctx.lineTo(8.3 + o * 2.6, yy); ctx.lineTo(6 + o * 1.5, yy + 0.5); ctx.fill();
+      }
     }
     ctx.fillStyle = '#6a0a06';
-    for (const [ex, ey] of this.eyeLocal()) { ctx.beginPath(); ctx.arc(ex, ey, 1.2, 0, TAU); ctx.fill(); }
+    for (const s of [-1, 1]) { ctx.beginPath(); ctx.arc(4.6, s * 2.3, 0.9, 0, TAU); ctx.fill(); }
+    ctx.restore();
     ctx.restore();
   }
-  eyeLocal() { return [[17, -3.6], [17, 3.6], [14.5, -5.2], [14.5, 5.2]]; }
+
+  // eye positions in the monster's frame, following the head as it turns and twitches
+  eyeLocal() {
+    const P = this.pose(), c = Math.cos(P.ha), s = Math.sin(P.ha);
+    return [-1, 1].map((k) => [P.hx + 4.6 * c - k * 2.3 * s, 4.6 * s + k * 2.3 * c]);
+  }
   drawEyes(ctx) {
     if (this.state === 'dormant') return;
     const f = this.face, cf = Math.cos(f), sf = Math.sin(f);
@@ -695,11 +755,11 @@ class Monster {
     ctx.globalCompositeOperation = 'lighter';
     for (const [lx, ly] of this.eyeLocal()) {
       const ex = bx + cf * lx - sf * ly, ey = by + sf * lx + cf * ly;
-      const g = ctx.createRadialGradient(ex, ey, 0, ex, ey, 7);
-      g.addColorStop(0, `rgba(255,60,30,${0.55 * hot * blink})`); g.addColorStop(1, 'rgba(255,0,0,0)');
-      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(ex, ey, 7, 0, TAU); ctx.fill();
+      const g = ctx.createRadialGradient(ex, ey, 0, ex, ey, 8);
+      g.addColorStop(0, `rgba(255,60,30,${0.6 * hot * blink})`); g.addColorStop(1, 'rgba(255,0,0,0)');
+      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(ex, ey, 8, 0, TAU); ctx.fill();
       ctx.fillStyle = `rgba(255,${this.stunT > 0 ? 220 : 120},90,${blink})`;
-      ctx.beginPath(); ctx.arc(ex, ey, 1.25, 0, TAU); ctx.fill();
+      ctx.beginPath(); ctx.arc(ex, ey, 1.2, 0, TAU); ctx.fill();
     }
     ctx.globalCompositeOperation = 'source-over';
   }
