@@ -16,10 +16,25 @@ const UI = {
     this.mapCtx = this.els.map.getContext('2d');
 
     // hotbar
-    this.els.hotbar.innerHTML = '<div class="name"></div>' + BUILDS.map((b, i) =>
-      `<button class="hs" data-i="${i}" aria-label="${b.name}"><span class="k">${i + 1}</span><img src="${Tex.iconURL[b.id]}" alt=""><span class="c"></span></button>`).join('');
+    // a row that scrolls sideways when it doesn't fit; a tap (not a swipe) picks
+    const keyName = (i) => (i < 9 ? String(i + 1) : ['0', '-', '='][i - 9] || '');
+    this.els.hotbar.innerHTML = '<div class="name"></div><div class="slots">' + BUILDS.map((b, i) =>
+      `<button class="hs" data-i="${i}" aria-label="${b.name}"><span class="k">${keyName(i)}</span><img src="${Tex.iconURL[b.id]}" alt=""><span class="c"></span></button>`).join('') + '</div>';
+    this.slotRow = this.els.hotbar.querySelector('.slots');
     this.slots = [...this.els.hotbar.querySelectorAll('.hs')];
-    this.slots.forEach((s) => s.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); G.select(+s.dataset.i); }));
+    this.slots.forEach((s) => {
+      // with a mouse, don't let the button take focus (Space builds, and must not press it again)
+      s.addEventListener('pointerdown', (e) => { e.stopPropagation(); if (e.pointerType === 'mouse') e.preventDefault(); });
+      s.addEventListener('click', (e) => { e.preventDefault(); s.blur(); G.select(+s.dataset.i); });
+    });
+    // tap your hammer or pickaxe to switch to another one you own
+    this.els.gear.addEventListener('pointerdown', (e) => {
+      const el = e.target.closest('[data-tool]');
+      if (!el || G.state !== 'play') return;
+      e.preventDefault(); e.stopPropagation();
+      G.player.cycleTool(el.dataset.tool);
+    });
+    this.crates = []; this.crateT = 0;
     this.nameEl = this.els.hotbar.querySelector('.name');
 
     // consumables
@@ -96,6 +111,13 @@ const UI = {
     });
     const b = BUILDS[p.sel];
     this.nameEl.textContent = `${b.name} · ${Object.entries(b.cost).map(([k, v]) => `${v} ${ITEMS[k].name.toLowerCase()}`).join(' + ')}`;
+    // keep the chosen slot in view when the row scrolls
+    const selEl = this.slots[p.sel], row = this.slotRow;
+    if (selEl && row.scrollWidth > row.clientWidth + 2) {
+      const l = selEl.offsetLeft - row.offsetLeft, r = l + selEl.offsetWidth;
+      if (l < row.scrollLeft) row.scrollLeft = l - 6;
+      else if (r > row.scrollLeft + row.clientWidth) row.scrollLeft = r - row.clientWidth + 6;
+    }
     let any = false;
     this.cs.forEach((c) => {
       const n = p.count(c.dataset.id);
@@ -106,12 +128,12 @@ const UI = {
     this.els.consum.classList.toggle('hidden', !any);
     // gear: current hammer, pickaxe, relics, materials
     const html = [
-      `<div class="g" title="${p.H.name}: ${p.H.desc}"><img src="${Tex.iconURL[p.hammer]}" alt="${p.H.name}"></div>`,
-      `<div class="g" title="${p.P.name}: ${p.P.desc}"><img src="${Tex.iconURL[p.pick]}" alt="${p.P.name}"></div>`,
+      `<div class="g${p.hammers.size > 1 ? ' sw' : ''}" data-tool="hammer" title="${p.H.name}: ${p.H.desc}${p.hammers.size > 1 ? ' (Z or tap to switch)' : ''}"><img src="${Tex.iconURL[p.hammer]}" alt="${p.H.name}">${p.hammers.size > 1 ? `<i>${p.hammers.size}</i>` : ''}</div>`,
+      `<div class="g${p.picks.size > 1 ? ' sw' : ''}" data-tool="pick" title="${p.P.name}: ${p.P.desc}${p.picks.size > 1 ? ' (X or tap to switch)' : ''}"><img src="${Tex.iconURL[p.pick]}" alt="${p.P.name}">${p.picks.size > 1 ? `<i>${p.picks.size}</i>` : ''}</div>`,
       ...[...p.relics].map((r) => `<div class="g relic" title="${ITEMS[r].name}: ${ITEMS[r].desc}"><img src="${Tex.iconURL[r]}" alt="${ITEMS[r].name}"></div>`),
     ].join('');
     this.els.gear.innerHTML = html + '<div class="brk"></div>' +
-      ['wood', 'stone', 'iron', 'crystal'].map((k) => `<div class="mat" title="${ITEMS[k].name}"><img src="${Tex.iconURL[k]}" alt="${ITEMS[k].name}"><b>${p.count(k)}</b></div>`).join('');
+      MATS.filter((k, i) => i < 4 || p.count(k) > 0).map((k) => `<div class="mat" title="${ITEMS[k].name}"><img src="${Tex.iconURL[k]}" alt="${ITEMS[k].name}"><b>${p.count(k)}</b></div>`).join('');
   },
 
   drawMap() {
@@ -124,7 +146,31 @@ const UI = {
     g.setTransform(z, 0, 0, z, S / 2 - px * z, S / 2 - py * z);
     g.drawImage(G.mapCan, 0, 0);
     g.fillStyle = '#ffae40';
-    for (const t of G.torches) if (G.world.explored[Math.floor(t.y / TILE) * G.world.w + Math.floor(t.x / TILE)]) g.fillRect(t.x / TILE - 0.6, t.y / TILE - 0.6, 1.2, 1.2);
+    for (const t of G.torches) if (G.world.explored[Math.floor(t.y / TILE) * G.world.w + Math.floor(t.x / TILE)]) { const k = t.big ? 1 : 0.6; g.fillRect(t.x / TILE - k, t.y / TILE - k, k * 2, k * 2); }
+    // your bells (flashing while they ring) and wards
+    for (const pr of G.props) {
+      if (pr.kind === 'basin') continue;
+      g.fillStyle = pr.kind === 'ward' ? '#c8a8ff' : pr.ring > 0 && Math.sin(performance.now() / 70) > 0 ? '#fff2b0' : '#d8a830';
+      const k = pr.kind === 'bell' && pr.ring > 0 ? 1.6 : 0.8;
+      g.fillRect(pr.x / TILE - k, pr.y / TILE - k, k * 2, k * 2);
+    }
+    // the old compass points out crates and lost tools nearby, even where you haven't been
+    if (p.relics.has('compass')) {
+      const w = G.world, R = 34;
+      this.crateT -= 1;
+      if (this.crateT <= 0) {
+        this.crateT = 30; this.crates.length = 0;
+        const cx = Math.floor(px), cy = Math.floor(py);
+        for (let y = cy - R; y <= cy + R; y++) for (let x = cx - R; x <= cx + R; x++) if (w.get(x, y) === T.CRATE) this.crates.push(x, y);
+      }
+      g.fillStyle = '#c89a5a';
+      for (let i = 0; i < this.crates.length; i += 2) g.fillRect(this.crates[i] + 0.1, this.crates[i + 1] + 0.1, 0.8, 0.8);
+      g.fillStyle = '#ffd860';
+      for (const pk of G.pickups) {
+        if (!pk.unique || Math.abs(pk.x / TILE - px) > R || Math.abs(pk.y / TILE - py) > R) continue;
+        g.save(); g.translate(pk.x / TILE, pk.y / TILE); g.rotate(Math.PI / 4); g.fillRect(-1, -1, 2, 2); g.restore();
+      }
+    }
     g.setTransform(1, 0, 0, 1, 0, 0);
     // monsters: a big pulsing red circle; one off the edge of the map is pinned to the edge, pointing the way
     const pulse = 0.75 + 0.25 * Math.sin(performance.now() / 160), R = S * 0.085, edge = S / 2 - R - 2;

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <title>Run or Build</title>
-<meta name="claude:search" content="Run or Build is a top-down 2D cave survival horror game where a wall-breaking monster hunts you through dark tunnels. You run, mine, build barricades with a hammer, and manage health, hunger and thirst while searching for better hammers, pickaxes and relics. Two or more players can play together online by sharing a short game code. It has dynamic flashlight lighting, particles, creepy sound and a horror warning screen, with joystick controls on mobile and WASD or arrow keys on PC.">
+<meta name="claude:search" content="Run or Build is a top-down 2D cave survival horror game where a wall-breaking monster hunts you through dark tunnels. You run, mine coal, gold and obsidian, and build walls, doors, braziers, alarm bells, bone wards and water basins with a hammer, while managing health, hunger and thirst and searching for over twenty hammers, pickaxes and relics. It has dynamic flashlight lighting, particles, creepy sound and a horror warning screen, with joystick controls on mobile and WASD or arrow keys on PC.">
 <meta name="theme-color" content="#000000">
 <link rel="stylesheet" href="css/style.css">
 <script src="js/icon.js"></script>
@@ -42,7 +42,7 @@
   </div>
   <div id="consum"></div>
   <div id="hotbar"></div>
-  <div id="keyHint">WASD move · Shift run · Space / left click build · F / right click mine &amp; use · Q E 1-6 pick build · R eat · T drink · H heal · G flare</div>
+  <div id="keyHint">WASD move · Shift run · Space / left click build · F / right click mine &amp; use · Q E 1-9 0 - = pick build · Z X switch tools · R eat · T drink · H heal · G flare</div>
   <div id="touch">
     <div id="joy"><div id="joyKnob"></div></div>
     <div id="btns">
@@ -58,18 +58,18 @@
     <h1>Run or Build</h1>
     <p class="sub">Something lives down here. It woke up when you lit your lamp.</p>
     <button id="btnStart" class="primary">Enter the caves</button>
-    <button id="btnFriend">Play with a friend</button>
+    <button id="btnFriend" class="hidden">Play with a friend</button>
     <div id="appRow"><button id="btnApp" class="hidden">Install as app</button><claude-share></claude-share></div>
     <div class="help">
       <div><h3>On PC</h3>
         <p><b>WASD / arrows</b> move · <b>Shift</b> run<br>
         <b>Space</b> or <b>left click</b> build · <b>F</b> or <b>right click</b> mine, open, drink<br>
-        <b>Q / E / 1-6 / wheel</b> choose what to build<br>
-        <b>R</b> eat · <b>T</b> drink · <b>H</b> heal · <b>G</b> throw flare · <b>M</b> map · <b>Esc</b> pause</p></div>
+        <b>Q / E / 1-9, 0, -, = / wheel</b> choose what to build<br>
+        <b>Z / X</b> switch hammer / pickaxe · <b>R</b> eat · <b>T</b> drink · <b>H</b> heal · <b>G</b> throw flare · <b>M</b> map · <b>Esc</b> pause</p></div>
       <div><h3>On mobile</h3>
-        <p>Drag anywhere on the left half for the joystick. Hold <b>RUN</b> to sprint, hold <b>MINE</b> to dig, open crates and drink, tap <b>BUILD</b> to place a wall in front of you. Tap items to use them.</p></div>
+        <p>Drag anywhere on the left half for the joystick. Hold <b>RUN</b> to sprint, hold <b>MINE</b> to dig, open crates and drink, tap <b>BUILD</b> to place a wall in front of you. Swipe the build bar for more. Tap items to use them, and tap your hammer or pickaxe to switch.</p></div>
     </div>
-    <p class="tips">The monster can't dig through the cave rock, but it smashes through anything you build: walls only slow it down. Torches make it sluggish. Flares pull it away. Find better hammers and pickaxes deeper in the caves.</p>
+    <p class="tips">The monster can't dig through the cave rock, but it smashes through anything you build: walls only slow it down. Torches and braziers make it sluggish, flares pull it away, bone wards throw it back and bells warn you it is near. Doors let you through but not it. Dig coal, gold and obsidian, and find better hammers, pickaxes and relics deeper in the caves.</p>
     <p id="best"></p>
   </div>
 </div>

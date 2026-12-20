@@ -57,6 +57,7 @@ class World {
   }
 
   // Circle vs tile grid. Pushes the circle out of solid tiles; slides around corners.
+  // Something with passDoors (the player) walks through doors.
   moveCircle(e, dx, dy) {
     const steps = Math.max(1, Math.ceil(Math.hypot(dx, dy) / (e.r * 0.7)));
     let hit = false;
@@ -74,7 +75,8 @@ class World {
       const x0 = Math.floor((e.x - r) / TILE), x1 = Math.floor((e.x + r) / TILE);
       const y0 = Math.floor((e.y - r) / TILE), y1 = Math.floor((e.y + r) / TILE);
       for (let ty = y0; ty <= y1; ty++) for (let tx = x0; tx <= x1; tx++) {
-        if (!this.solid(tx, ty)) continue;
+        const td = TD[this.get(tx, ty)];
+        if (!td.solid || (td.door && e.passDoors)) continue;
         const rx = tx * TILE, ry = ty * TILE;
         const cx = clamp(e.x, rx, rx + TILE), cy = clamp(e.y, ry, ry + TILE);
         let ddx = e.x - cx, ddy = e.y - cy;
@@ -323,8 +325,11 @@ function generateCave(seed, size = CAVE_SIZE) {
     const n = nz.fbm(x * 0.06 + 100, y * 0.06, 3);
     let t = n < 0.4 ? T.DIRT : n > 0.6 ? T.GRANITE : T.STONE;
     const dSp = Math.hypot(x - spx, y - spy);
+    if (dSp > 8 && nz.fbm(x * 0.15 + 900, y * 0.15 + 200, 2) > 0.72 && rng() < 0.65) t = T.COAL;
     if (dSp > 12 && nz.fbm(x * 0.16 + 300, y * 0.16 + 300, 2) > 0.7 && rng() < 0.6) t = T.IRON;
+    if (dSp > 38 && nz.fbm(x * 0.2 + 1200, y * 0.2 + 700, 2) > 0.74 && rng() < 0.55) t = T.GOLD;
     if (dSp > 30 && nz.fbm(x * 0.13 + 600, y * 0.13 + 50, 2) > 0.7 && rng() < 0.7) t = T.CRYSTAL;
+    if (dSp > 65 && n > 0.52 && nz.fbm(x * 0.11 + 1500, y * 0.11 + 900, 2) > 0.66 && rng() < 0.75) t = T.OBSIDIAN;
     w.t[i] = t;
   }
 

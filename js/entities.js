@@ -6,7 +6,7 @@
 class Player {
   constructor(x, y) {
     this.id = 'p1';
-    this.x = x; this.y = y; this.r = 9.5;
+    this.x = x; this.y = y; this.r = 9.5; this.passDoors = true;
     this.vx = 0; this.vy = 0; this.kx = 0; this.ky = 0;
     this.face = -Math.PI / 2;
     this.hp = 100; this.hunger = 100; this.thirst = 100; this.stam = 100;
@@ -39,6 +39,17 @@ class Player {
       if (PICK_ORDER.indexOf(id) > PICK_ORDER.indexOf(this.pick)) this.pick = id;
     } else if (it.kind === 'relic') this.relics.add(id);
     else this.inv[id] = this.count(id) + n;
+    G.ui.dirty = true;
+  }
+  // switch to the next hammer or pickaxe you own
+  cycleTool(kind) {
+    const order = kind === 'hammer' ? HAMMER_ORDER : PICK_ORDER, have = kind === 'hammer' ? this.hammers : this.picks;
+    const list = order.filter((id) => have.has(id));
+    if (list.length < 2) { G.toast(kind === 'hammer' ? 'You only have one hammer' : 'You only have one pickaxe', ''); return; }
+    const next = list[(list.indexOf(this[kind]) + 1) % list.length];
+    this[kind] = next;
+    G.toast(`${ITEMS[next].name}: ${ITEMS[next].desc.charAt(0).toLowerCase() + ITEMS[next].desc.slice(1)}`, '');
+    Sound.clink();
     G.ui.dirty = true;
   }
 
@@ -74,7 +85,7 @@ class Player {
 
     const speed = Math.hypot(this.vx, this.vy);
     if (this.sprinting && speed > 40) {
-      this.stam -= 15 * dt * (this.buff > 0 ? 0.55 : 1);
+      this.stam -= 15 * dt * (this.buff > 0 ? 0.55 : 1) * (this.relics.has('lung') ? 0.65 : 1);
       if (this.stam <= 0) { this.stam = 0; this.exhausted = true; G.toast('You are out of breath', 'warn'); }
     } else {
       this.stam = Math.min(100, this.stam + (speed < 20 ? 20 : 11) * dt * (this.buff > 0 ? 2 : 1));
@@ -88,7 +99,7 @@ class Player {
     this.thirst = Math.max(0, this.thirst - 0.48 * dt * sprintMul * (this.relics.has('canteen') ? 0.65 : 1));
     if (this.hunger <= 0) { this.hp -= 1.2 * dt; if (this.hp <= 0) this.die('starved'); }
     if (this.thirst <= 0) { this.hp -= 1.5 * dt; if (this.hp <= 0) this.die('thirst'); }
-    if (this.hunger > 50 && this.thirst > 50 && G.time - this.lastHurt > 5) this.hp = Math.min(100, this.hp + 0.6 * dt);
+    if (this.hunger > 50 && this.thirst > 50 && G.time - this.lastHurt > 5) this.hp = Math.min(100, this.hp + 0.6 * dt * (this.relics.has('locket') ? 2 : 1));
     this.warn('hunger', this.hunger < 25, 'Your stomach is cramping. Eat something.');
     this.warn('thirst', this.thirst < 25, 'Your throat is dry. Find water.');
     this.warn('hp', this.hp < 30, 'You are badly hurt.');
@@ -156,18 +167,23 @@ class Player {
     } else if (b.place === 'torch') {
       G.addTorch(cx, cy);
       Sound.build('wood');
-    } else if (b.place === 'trap') {
-      if (t === T.WATER) return this.fail("Can't set a trap in water", fresh);
-      G.traps.push({ x: cx, y: cy, armed: true });
-      Net.edit('p', cx, cy);
-      Sound.build('metal');
+    } else {
+      if (t === T.WATER) return this.fail(`Can't put a ${b.name.toLowerCase()} in water`, fresh);
+      if (b.place === 'brazier') { G.addTorch(cx, cy, true); Sound.build('stone'); Sound.flare(); }
+      else if (b.place === 'trap') { G.traps.push({ x: cx, y: cy, armed: true }); Net.edit('p', cx, cy); Sound.build('metal'); }
+      else {
+        G.props.push({ kind: b.place, x: cx, y: cy, cd: 0, ring: 0, fill: 0, seed: Math.random() * 10 });
+        Sound.build(b.place === 'bell' ? 'metal' : b.place === 'ward' ? 'wood' : 'stone');
+        if (b.place === 'bell') Sound.bell(0.25, 0);
+      }
+      if (b.tip && !this.warned['tip_' + b.id]) { this.warned['tip_' + b.id] = true; G.toast(b.tip, ''); }
     }
     this.spend(b.cost);
     this.buildCd = this.H.cd;
     this.swing = 1; this.swingTool = 'hammer';
     this.stats.built++;
     G.shake = Math.max(G.shake, 1.5);
-    G.noise(cx, cy, 12);
+    G.noise(cx, cy, this.H.quiet ? 4 : 12);
     this.face = Math.atan2(cy - this.y, cx - this.x);
   }
 
@@ -236,6 +252,14 @@ class Player {
       G.breakTile(tx, ty, 'player');
       this.mineIdx = -1; this.mineProg = 0;
       this.stats.mined++;
+      // the tunneler's pick goes on into the rock behind
+      if (P.deep) {
+        const ptx = Math.floor(this.x / TILE), pty = Math.floor(this.y / TILE);
+        let sx = Math.sign(tx - ptx), sy = Math.sign(ty - pty);
+        if (sx && sy) { if (Math.abs(Math.cos(this.face)) > Math.abs(Math.sin(this.face))) sy = 0; else sx = 0; }
+        const nx = tx + sx, ny = ty + sy, d2 = TD[w.get(nx, ny)];
+        if ((sx || sy) && d2.solid && d2.mine !== Infinity && d2.tier <= P.tier && !d2.loot) { G.breakTile(nx, ny, 'player'); this.stats.mined++; }
+      }
     }
   }
 
@@ -264,6 +288,22 @@ class Player {
 
   hurt(dmg, sx, sy, cause) {
     if (!this.alive || this.invuln > 0) return;
+    // the saint's idol takes the killing blow instead of you, once
+    if (this.hp - dmg <= 0 && this.relics.has('idol')) {
+      this.relics.delete('idol');
+      this.hp = 35; this.invuln = 2; this.lastHurt = G.time;
+      const a = Math.atan2(this.y - sy, this.x - sx);
+      this.kx += Math.cos(a) * 380; this.ky += Math.sin(a) * 380;
+      for (const m of G.monsters) if (m.state !== 'dormant' && dist(m.x, m.y, this.x, this.y) < 5 * TILE) {
+        m.stun(3); const b = Math.atan2(m.y - this.y, m.x - this.x); m.vx += Math.cos(b) * 420; m.vy += Math.sin(b) * 420;
+      }
+      Sound.saved(); Sound.bash();
+      G.flash = 0.3; G.shake = Math.max(G.shake, 10);
+      G.toast("The saint's idol crumbles to dust. You live.", 'gold');
+      G.fx.burst(40, () => { const k = Math.random() * TAU, v = rr(60, 220); return { x: this.x, y: this.y, vx: Math.cos(k) * v, vy: Math.sin(k) * v, life: rr(0.6, 1.4), size: rr(1.4, 2.4), col: '#ffe9a0', glow: true, drag: 2.2 }; });
+      G.ui.dirty = true;
+      return;
+    }
     this.hp -= dmg;
     this.lastHurt = G.time; this.invuln = 0.5; this.hurtT = 0.35;
     const a = Math.atan2(this.y - sy, this.x - sx);
@@ -312,11 +352,12 @@ class Player {
       ctx.save(); ctx.translate(rArmX + 2, rArmY); ctx.rotate(ang);
       ctx.strokeStyle = '#6b4a2a'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(14, 0); ctx.stroke();
       if (this.swingTool === 'hammer') {
-        const hc = { mallet: '#9a6a3a', stonehammer: '#8f8a82', warhammer: '#b8c0c8', runehammer: '#4a3f66' }[this.hammer];
+        const hc = { mallet: '#9a6a3a', stonehammer: '#8f8a82', bonehammer: '#e4d8bc', warhammer: '#b8c0c8', obsidianmaul: '#2a1e3a', runehammer: '#4a3f66', titanhammer: '#d8b860' }[this.hammer] || '#8f8a82';
         ctx.fillStyle = hc; ctx.fillRect(12, -4.5, 5, 9);
-        if (this.hammer === 'runehammer') { ctx.fillStyle = '#c8a0ff'; ctx.fillRect(13.5, -2, 2, 4); }
+        if (this.hammer === 'runehammer' || this.hammer === 'obsidianmaul') { ctx.fillStyle = '#c8a0ff'; ctx.fillRect(13.5, -2, 2, 4); }
+        if (this.hammer === 'titanhammer') { ctx.fillStyle = '#fff2b0'; ctx.fillRect(13.5, -1.5, 2, 3); }
       } else {
-        const pc = { rustypick: '#8a5a3a', ironpick: '#c0c8d0', crystalpick: '#8ff0ff', wraithpick: '#e8e0d0' }[this.pick];
+        const pc = { rustypick: '#8a5a3a', ironpick: '#c0c8d0', goldpick: '#f2d070', crystalpick: '#8ff0ff', tunnelpick: '#ffa050', wraithpick: '#e8e0d0' }[this.pick] || '#c0c8d0';
         ctx.strokeStyle = pc; ctx.lineWidth = 2.2;
         ctx.beginPath(); ctx.arc(10, 0, 6.5, -1.1, 1.1); ctx.stroke();
       }
@@ -479,7 +520,7 @@ class Monster {
     if (this.rage > 0) sp *= 1.2;
     sp *= 1 + this.crawl * 0.1; // scuttling on all fours
     if (w.tileAt(this.x, this.y) === T.WATER) sp *= 0.75;
-    for (const tc of G.torches) if (dist(tc.x, tc.y, this.x, this.y) < 115) { sp *= 0.6; break; }
+    for (const tc of G.torches) if (dist(tc.x, tc.y, this.x, this.y) < (tc.big ? 170 : 115)) { sp *= tc.big ? 0.45 : 0.6; break; }
     this.speedNow = sp;
 
     // ---- steering ----
@@ -589,6 +630,12 @@ class Monster {
         G.fx.burst(10, () => ({ x: tr.x, y: tr.y, vx: rr(-80, 80), vy: rr(-80, 80), vz: rr(20, 60), g: 260, life: rr(0.5, 0.9), size: rr(1.5, 3), col: '#1a0c08', decal: Math.random() < 0.3 ? 'blood' : null }));
         if (pd < 18 * TILE) G.toast('The trap bites into it!', '');
       }
+    }
+
+    // bone wards burst when it comes close
+    for (let i = G.props.length - 1; i >= 0; i--) {
+      const pr = G.props[i];
+      if (pr.kind === 'ward' && dist(pr.x, pr.y, this.x, this.y) < 2.6 * TILE) G.burstWard(i, this);
     }
 
     // ---- sounds ----

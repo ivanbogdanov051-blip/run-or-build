@@ -263,6 +263,21 @@ const Sound = (() => {
     deny() { if (can('deny', 0.25)) tone({ freq: 150, type: 'square', lp: 700, dur: 0.12, vol: 0.12, wet: 0.1 }); },
     bash() { tone({ freq: 95, freqEnd: 45, dur: 0.25, vol: 0.55 }); noise({ dur: 0.15, type: 'lowpass', freq: 1500, vol: 0.5 }); },
     trap(vol, pan) { noise({ dur: 0.1, type: 'highpass', freq: 3500, vol, pan }); tone({ freq: 1250, type: 'triangle', dur: 0.35, vol: vol * 0.4, pan, wet: 0.5 }); },
+    // an alarm bell: a bright strike with long inharmonic overtones
+    bell(vol, pan) {
+      [[620, 0.35, 2.2], [1712, 0.16, 1.4], [3350, 0.07, 0.8], [626, 0.2, 2.0]].forEach(([f, v, d]) => tone({ freq: f, dur: d, vol: vol * v, pan, wet: 0.75 }));
+      noise({ dur: 0.03, type: 'highpass', freq: 5000, vol: vol * 0.3, pan });
+    },
+    // a bone ward bursting: a crack, a hollow moan and a rattle of bones
+    ward(vol, pan) {
+      noise({ dur: 0.4, type: 'lowpass', freq: 2400, freqEnd: 300, vol, pan, wet: 0.6 });
+      tone({ freq: 220, freqEnd: 70, type: 'sawtooth', lp: 700, dur: 0.9, vol: vol * 0.25, pan, wet: 0.8 });
+      for (let i = 0; i < 5; i++) noise({ dur: 0.04, type: 'bandpass', freq: rr(1800, 3200), Q: 3, vol: vol * 0.4, pan, delay: 0.1 + i * rr(0.04, 0.08), wet: 0.5 });
+    },
+    // the idol saves you: a deep choir-like chord that swells and fades
+    saved() {
+      [130.8, 196, 261.6, 329.6].forEach((f, i) => tone({ freq: f, type: 'triangle', dur: 2.2, attack: 0.25, vol: 0.12, delay: i * 0.05, wet: 0.9 }));
+    },
     breath() { if (can('breath', 0.9)) noise({ dur: 0.55, type: 'bandpass', freq: 850, Q: 1, vol: 0.12, wet: 0.1, attack: 0.15 }); },
     rumble(vol, pan) { noise({ dur: 2.2, brown: true, type: 'lowpass', freq: 260, freqEnd: 90, vol, pan, attack: 0.5, wet: 0.6 }); },
     whisper(vol, pan) { noise({ dur: 1.4, type: 'bandpass', freq: rr(2500, 4200), Q: 6, vol, pan, attack: 0.5, wet: 0.9 }); },

@@ -183,7 +183,7 @@ const Net = {
     } else if (k === 'k') {
       const j = G.pickups.findIndex((pk) => pk.uid === e[2]);
       if (j >= 0) G.pickups.splice(j, 1);
-    } else if (k === 't') G.addTorch(e[2], e[3]);
+    } else if (k === 't') G.addTorch(e[2], e[3], e[4]);
     else if (k === 'p') G.traps.push({ x: e[2], y: e[3], armed: true });
     else if (k === 'q') { for (const tr of G.traps) if (dist(tr.x, tr.y, e[2], e[3]) < 4) tr.armed = false; }
     else if (k === 'f') G.flares.push({ x: e[2], y: e[3], vx: e[4], vy: e[5], t: 0, life: 15, r: 3 });

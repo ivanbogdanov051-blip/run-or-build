@@ -6,7 +6,7 @@ const lighting = new Lighting();
 
 const G = {
   state: 'menu', time: 0, seed: 0,
-  world: null, player: null, monsters: [], pickups: [], torches: [], traps: [], flares: [], candles: [], decals: [],
+  world: null, player: null, monsters: [], pickups: [], torches: [], traps: [], flares: [], candles: [], decals: [], props: [],
   fx: null, floats: null, ui: UI,
   cam: { x: 0, y: 0, z: 2 }, W: 1, H: 1, dpr: 1,
   shake: 0, flash: 0, pulse: 0, scare: 0, punch: 0, blackout: 0, phantomT: 40, phantoms: [], hbT: 0, dripT: 1, rumbleT: 50, whisperT: 90, moteT: 0,
@@ -44,7 +44,7 @@ function newGame(seed) {
   G.mapCtx = G.mapCan.getContext('2d');
   w.onChange = (x, y, i) => { if (w.explored[i]) paintMap(x, y); };
   G.player = new Player(gen.spawn.x * TILE + 16, gen.spawn.y * TILE + 16);
-  G.monsters = []; G.pickups = []; G.torches = []; G.traps = []; G.flares = []; G.candles = []; G.decals = [];
+  G.monsters = []; G.pickups = []; G.torches = []; G.traps = []; G.flares = []; G.candles = []; G.decals = []; G.props = [];
   G.fx = new Particles(); G.floats = new FloatTexts();
   G.time = 0; G.shake = 0; G.flash = 0; G.pulse = 0; G.scare = 0; G.punch = 0; G.blackout = 0; G.phantomT = rr(14, 24); G.phantoms = []; G.nextSpawn = 300; G.monsterCount = 0; G.warned = false;
   G.cam.x = G.player.x; G.cam.y = G.player.y;
@@ -96,8 +96,7 @@ function populate(gen) {
 
   // unique tools and relics, deeper = better
   const spots = [...gen.rooms.slice(1, -1).map((r) => ({ x: r.cx, y: r.cy, d: r.d })), ...gen.deadEnds].sort((a, b) => a.d - b.d);
-  const uniques = [['stonehammer', 0.18], ['satchel', 0.28], ['ironpick', 0.36], ['boots', 0.44], ['canteen', 0.5], ['warhammer', 0.58],
-    ['lamp', 0.64], ['charm', 0.72], ['crystalpick', 0.8], ['runehammer', 0.9], ['wraithpick', 0.97]];
+  const uniques = UNIQUE_DEPTH;
   const copies = Math.max(2, Math.round(A * 0.8));
   for (let c = 0; c < copies; c++) for (const [id, f0] of uniques) {
     const f = f0 * (0.45 + 0.55 * c / (copies - 1)) + (rng() - 0.5) * 0.06;
@@ -127,12 +126,18 @@ function populate(gen) {
   for (let k = 0; k < n(95); k++) {
     const o = randOpen(6);
     let [id, n] = rollLoot(LOOT_GROUND, rng);
-    if ((id === 'iron' && o.d < 30) || (id === 'crystal' && o.d < 60) || (id === 'medkit' && o.d < 25)) [id, n] = ['wood', 2];
+    if ((id === 'iron' && o.d < 30) || (id === 'crystal' && o.d < 60) || (id === 'gold' && o.d < 45) || (id === 'medkit' && o.d < 25)) [id, n] = ['wood', 2];
     G.pickups.push(mkPickup(id, n, o.x * TILE + rr(8, 24), o.y * TILE + rr(8, 24)));
   }
   for (const de of gen.deadEnds) {
     const [id, n] = rollLoot(LOOT_CRATE, rng);
     G.pickups.push(mkPickup(id, n, de.x * TILE + 16, de.y * TILE + 16));
+  }
+  // old bones lie about: a building material
+  for (let k = 0; k < n(30); k++) {
+    const o = randOpen(8);
+    addDecal('bones', o.x * TILE + 16, o.y * TILE + 16, 26, rng() * TAU, 0.9);
+    G.pickups.push(mkPickup('bone', 1 + Math.floor(rng() * 2), o.x * TILE + rr(8, 24), o.y * TILE + rr(8, 24)));
   }
   // glowing mushrooms grow against walls
   for (let k = 0; k < n(70); k++) {
@@ -193,9 +198,26 @@ const markExplored = (x, y) => {
 // ---------- game actions used by entities ----------
 G.objectAt = (tx, ty) => {
   const inT = (o) => Math.floor(o.x / TILE) === tx && Math.floor(o.y / TILE) === ty;
-  return G.torches.some(inT) || G.traps.some(inT) || G.candles.some(inT);
+  return G.torches.some(inT) || G.traps.some(inT) || G.candles.some(inT) || G.props.some(inT);
 };
-G.addTorch = (x, y) => { G.torches.push({ x, y, seed: Math.random() * 100, path: null, ver: -1 }); Net.edit('t', x, y); };
+// big = a brazier: more light, and it keeps the monster further off
+G.addTorch = (x, y, big) => { G.torches.push({ x, y, big: !!big, seed: Math.random() * 100, path: null, ver: -1 }); Net.edit('t', x, y, big ? 1 : 0); };
+// a bone ward bursts: it throws the monster back and stuns it
+G.burstWard = (i, m) => {
+  const pr = G.props[i], p = G.player;
+  G.props.splice(i, 1);
+  const a = Math.atan2(m.y - pr.y, m.x - pr.x);
+  m.stun(2.6); m.vx += Math.cos(a) * 520; m.vy += Math.sin(a) * 520; m.rage = 0;
+  const d = dist(pr.x, pr.y, p.x, p.y), vol = clamp(1 - d / (22 * TILE), 0.08, 1);
+  Sound.ward(0.7 * vol, clamp((pr.x - p.x) / (9 * TILE), -1, 1));
+  m.growlT = 0.3;
+  G.fx.burst(26, () => { const k = Math.random() * TAU, v = rr(60, 240); return { x: pr.x, y: pr.y, vx: Math.cos(k) * v, vy: Math.sin(k) * v, vz: rr(40, 140), g: 300, bounce: 0.3, life: rr(0.7, 1.4), size: rr(1.5, 3.2), col: '#e4d8bc', shape: 's', vr: rr(-10, 10), drag: 1.2 }; });
+  G.fx.burst(22, () => { const k = Math.random() * TAU, v = rr(40, 160); return { x: pr.x, y: pr.y, vx: Math.cos(k) * v, vy: Math.sin(k) * v, life: rr(0.4, 0.9), size: 1.8, col: '#c8a8ff', glow: true, drag: 2.5 }; });
+  addDecal('bones', pr.x, pr.y, 26, Math.random() * TAU, 1);
+  if (d < 14 * TILE) { G.toast('Your bone ward burst and threw it back!', ''); G.shake = Math.max(G.shake, 6 * vol); }
+};
+const DIRS = ['east', 'south-east', 'south', 'south-west', 'west', 'north-west', 'north', 'north-east'];
+G.dirName = (dx, dy) => DIRS[((Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) % 8) + 8) % 8];
 G.nearestMonster = (x, y) => {
   let best = null, bd = Infinity;
   for (const m of G.monsters) { const d = dist(x, y, m.x, m.y); if (d < bd) { bd = d; best = m; } }
@@ -208,7 +230,7 @@ G.noise = (x, y, radiusTiles) => {
 G.select = (i) => { if (!G.player) return; G.player.sel = (i + BUILDS.length) % BUILDS.length; UI.dirty = true; };
 G.throwFlare = (p) => {
   const c = Math.cos(p.face), s = Math.sin(p.face);
-  const f = { x: p.x + c * 10, y: p.y + s * 10, vx: c * 320 + p.vx * 0.5, vy: s * 320 + p.vy * 0.5, t: 0, life: 15, r: 3 };
+  const f = { x: p.x + c * 10, y: p.y + s * 10, vx: c * 320 + p.vx * 0.5, vy: s * 320 + p.vy * 0.5, t: 0, life: p.relics.has('bandolier') ? 30 : 15, r: 3 };
   G.flares.push(f);
   Net.edit('f', Math.round(f.x), Math.round(f.y), Math.round(f.vx), Math.round(f.vy));
   Sound.flare();
@@ -236,15 +258,17 @@ G.breakTile = (tx, ty, by) => {
   if (by === 'player' && d.drop) {
     let yOff = 0;
     for (const k in d.drop) {
-      const [a, b] = d.drop[k], n = ri(a, b);
+      const [a, b] = d.drop[k], n = ri(a, b) + (d.ore && p.P.lucky && k !== 'stone' ? 1 : 0);
       if (n > 0) { p.give(k, n); G.floats.add(cx, cy - yOff, `+${n} ${ITEMS[k].name.toLowerCase()}`, '#f0d9a8'); yOff += 10; }
     }
   }
   if (d.loot && by !== 'remote') {
     const [id, n] = rollLoot(LOOT_CRATE);
     G.spawnPickup(id, n, cx, cy, true);
-    if (Math.random() < 0.35) { const [id2, n2] = rollLoot(LOOT_CRATE); G.spawnPickup(id2, n2, cx, cy, true); }
-    if (Math.random() < CRATE_UNIQUE) {
+    const lucky = p.relics.has('luckyclaw');
+    if (Math.random() < (lucky ? 0.85 : 0.35)) { const [id2, n2] = rollLoot(LOOT_CRATE); G.spawnPickup(id2, n2, cx, cy, true); }
+    if (lucky && Math.random() < 0.4) { const [id3, n3] = rollLoot(LOOT_CRATE); G.spawnPickup(id3, n3, cx, cy, true); }
+    if (Math.random() < CRATE_UNIQUE * (lucky ? 1.6 : 1)) {
       const u = G.rollUnique();
       if (u) { G.spawnPickup(u, 1, cx, cy, true); G.pickups[G.pickups.length - 1].unique = true; }
     }
@@ -344,6 +368,8 @@ function handleActions() {
     else if (a === 'drink') p.quickUse('drink');
     else if (a === 'heal') p.quickUse('heal');
     else if (a === 'flare') p.quickUse('flare');
+    else if (a === 'toolH') p.cycleTool('hammer');
+    else if (a === 'toolP') p.cycleTool('pick');
   }
   Input.actions.length = 0;
 }
@@ -392,7 +418,9 @@ function update(dt) {
       if (pk.unique && p.owns(pk.id)) {
         // you already have one: take it apart
         const tier = UNIQUE_ORDER.indexOf(pk.id);
-        p.give('iron', 2); if (tier >= 5) p.give('crystal', 1); if (Math.random() < 0.5) p.give('bandage', 1);
+        p.give('iron', 2); if (tier >= UNIQUE_ORDER.indexOf('warhammer')) p.give('crystal', 1);
+        if (tier >= UNIQUE_ORDER.indexOf('obsidianmaul')) p.give('obsidian', 1); else if (Math.random() < 0.5) p.give('gold', 1);
+        if (Math.random() < 0.5) p.give('bandage', 1);
         Sound.pickup(false);
         G.floats.add(pk.x, pk.y - 8, `spare ${it.name.toLowerCase()}: salvaged for parts`, '#ffd890');
         continue;
@@ -430,9 +458,11 @@ function update(dt) {
   }
 
   // torch embers
-  for (const t of G.torches) if (Math.random() < dt * 5 && dist(t.x, t.y, G.cam.x, G.cam.y) < 20 * TILE) {
-    G.fx.add({ x: t.x + rr(-2, 2), y: t.y - 8, vx: rr(-12, 12), vy: rr(-30, -10), life: rr(0.6, 1.4), size: 1.2, col: '#ffb060', glow: true, drag: 1 });
+  for (const t of G.torches) if (Math.random() < dt * (t.big ? 16 : 5) && dist(t.x, t.y, G.cam.x, G.cam.y) < 20 * TILE) {
+    const sp = t.big ? 7 : 2;
+    G.fx.add({ x: t.x + rr(-sp, sp), y: t.y - (t.big ? 10 : 8), vx: rr(-12, 12), vy: rr(-30, -10) * (t.big ? 1.5 : 1), life: rr(0.6, 1.4), size: t.big ? 1.5 : 1.2, col: '#ffb060', glow: true, drag: 1 });
   }
+  if (playing) updateProps(dt);
 
   G.fx.update(dt, w, G);
   G.floats.update(dt);
@@ -516,6 +546,38 @@ function update(dt) {
   if (playing) UI.update();
 }
 
+// alarm bells and water basins
+function updateProps(dt) {
+  const p = G.player;
+  for (const pr of G.props) {
+    if (pr.kind === 'bell') {
+      pr.cd -= dt; pr.ring = Math.max(0, pr.ring - dt);
+      if (pr.ring > 0) {
+        pr.strikeT -= dt;
+        if (pr.strikeT <= 0) {
+          pr.strikeT = 0.7;
+          const d = dist(pr.x, pr.y, p.x, p.y);
+          Sound.bell(Math.max(0.16, 0.6 * (1 - d / (45 * TILE))), clamp((pr.x - p.x) / (12 * TILE), -1, 1));
+        }
+      } else if (pr.cd <= 0 && G.monsters.some((m) => m.state !== 'dormant' && dist(m.x, m.y, pr.x, pr.y) < 7 * TILE)) {
+        pr.ring = 2.6; pr.strikeT = 0; pr.cd = 12;
+        const d = dist(pr.x, pr.y, p.x, p.y);
+        G.toast(d > 6 * TILE ? `Your bell is ringing, to the ${G.dirName(pr.x - p.x, pr.y - p.y)}!` : 'Your bell is ringing! It is here!', 'dread');
+      }
+    } else if (pr.kind === 'basin') {
+      const was = pr.fill;
+      pr.fill = Math.min(1, pr.fill + dt / 70);
+      if (was < 1 && pr.fill >= 1 && dist(pr.x, pr.y, p.x, p.y) < 12 * TILE) G.floats.add(pr.x, pr.y - 12, 'basin full', '#7cc4ec');
+      if (pr.fill >= 1 && p.alive && dist(pr.x, pr.y, p.x, p.y) < 24) {
+        pr.fill = 0; p.give('flask', 1);
+        Sound.drink(); G.floats.add(pr.x, pr.y - 12, '+1 water flask', '#7cc4ec');
+        G.fx.add({ x: pr.x, y: pr.y, shape: 'r', size: 2, size2: 14, life: 0.8, col: '#9fd0e0', alpha: 0.6, drag: 0 });
+      }
+      if (Math.random() < dt * 0.8 && dist(pr.x, pr.y, p.x, p.y) < 14 * TILE) G.fx.add({ x: pr.x + rr(-4, 4), y: pr.y + rr(-3, 3), shape: 'r', size: 1, size2: 7, life: 0.6, col: '#a8c8d8', alpha: 0.5, drag: 0 });
+    }
+  }
+}
+
 function spawnPhantom() {
   const p = G.player, w = G.world;
   for (let k = 0; k < 50; k++) {
@@ -568,10 +630,11 @@ function buildLights(view, camC) {
     L.push({ x: qx, y: qy, r: 300, i: 0.85, path: lightPath(w, { x: qx, y: qy, r: 300, cone: true, dir: q.face, spread: 0.52, rays: 64, pen: 30 }), col: [255, 228, 185], ci: 0.07 });
   }
   for (const t of G.torches) {
-    if (!inView(t.x, t.y, 220)) continue;
-    if (t.ver !== w.version) { t.path = lightPath(w, { x: t.x, y: t.y, r: 210, rays: 110, pen: 26 }); t.ver = w.version; }
+    const R = t.big ? 320 : 210;
+    if (!inView(t.x, t.y, R + 10)) continue;
+    if (t.ver !== w.version) { t.path = lightPath(w, { x: t.x, y: t.y, r: R, rays: t.big ? 140 : 110, pen: 26 }); t.ver = w.version; }
     const f = 0.88 + Math.sin(G.time * 9 + t.seed) * 0.05 + Math.sin(G.time * 23 + t.seed * 2) * 0.05;
-    L.push({ x: t.x, y: t.y, r: 210 * f, i: 0.92, path: t.path, col: [255, 140, 50], ci: 0.17 * f });
+    L.push({ x: t.x, y: t.y, r: R * f, i: t.big ? 0.97 : 0.92, path: t.path, col: [255, 140, 50], ci: (t.big ? 0.24 : 0.17) * f });
   }
   for (const c of G.candles) {
     if (!inView(c.x, c.y, 120)) continue;
@@ -620,7 +683,11 @@ function drawTiles(view) {
       if (wallish(x, y + 1)) { ctx.drawImage(Tex.ov.aoS, px, py, S, S); if (natural(x, y + 1)) ctx.drawImage(Tex.edge.S[e], px, py, S, S); }
       if (wallish(x - 1, y)) { ctx.drawImage(Tex.ov.aoW, px, py, S, S); if (natural(x - 1, y)) ctx.drawImage(Tex.edge.W[e], px, py, S, S); }
       if (wallish(x + 1, y)) { ctx.drawImage(Tex.ov.aoE, px, py, S, S); if (natural(x + 1, y)) ctx.drawImage(Tex.edge.E[e], px, py, S, S); }
-      if (d.solid) { ctx.globalAlpha = d.alpha || 1; ctx.drawImage(Tex.tiles[t][v], px, py, S, S); ctx.globalAlpha = 1; }
+      if (d.solid) {
+        // a door swings open while you stand in it
+        ctx.globalAlpha = d.door && w.circleHitsTile(G.player.x, G.player.y, G.player.r, x, y) ? 0.3 : d.alpha || 1;
+        ctx.drawImage(Tex.tiles[t][v], px, py, S, S); ctx.globalAlpha = 1;
+      }
     } else {
       if (bk) { ctx.drawImage(Tex.base[bk], sx, sy, TEX, TEX, px, py, S, S); ctx.drawImage(Tex.feat[t][v], px, py, S, S); }
       else ctx.drawImage(Tex.tiles[t][v], px, py, S, S);
@@ -677,8 +744,26 @@ function drawWorldObjects(view) {
   }
   ctx.globalAlpha = 1;
   // torches and candles (bodies; flames are drawn after the darkness)
+  // bells, wards and basins
+  for (const pr of G.props) {
+    if (!inV(pr.x, pr.y)) continue;
+    ctx.fillStyle = 'rgba(0,0,0,0.45)'; ctx.beginPath(); ctx.ellipse(pr.x + 1.5, pr.y + 8, 9, 3.5, 0, 0, TAU); ctx.fill();
+    if (pr.kind === 'basin') {
+      ctx.drawImage(Tex.icon.b_basin, pr.x - 13, pr.y - 12, 26, 26);
+      // empty basins show dark stone; the water rises as it fills
+      ctx.globalAlpha = 1 - pr.fill;
+      ctx.fillStyle = '#2a2826'; ctx.beginPath(); ctx.ellipse(pr.x, pr.y + 2.2, 6.3, 3.9, 0, 0, TAU); ctx.fill();
+      ctx.globalAlpha = 1;
+    } else {
+      ctx.save(); ctx.translate(pr.x, pr.y);
+      if (pr.kind === 'bell' && pr.ring > 0) ctx.rotate(Math.sin(G.time * 22) * 0.25 * Math.min(1, pr.ring));
+      ctx.drawImage(Tex.icon['b_' + pr.kind], -12, -15, 24, 24);
+      ctx.restore();
+    }
+  }
   for (const t of G.torches) {
     if (!inV(t.x, t.y)) continue;
+    if (t.big) { ctx.drawImage(Tex.icon.b_brazier, t.x - 14, t.y - 14, 28, 28); continue; }
     ctx.fillStyle = 'rgba(0,0,0,0.5)'; ctx.beginPath(); ctx.ellipse(t.x + 2, t.y + 3, 5, 3, 0, 0, TAU); ctx.fill();
     ctx.strokeStyle = '#4a2e16'; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(t.x, t.y + 2); ctx.lineTo(t.x, t.y - 7); ctx.stroke();
     ctx.fillStyle = '#2a2420'; ctx.fillRect(t.x - 2.5, t.y - 9, 5, 3);
@@ -720,7 +805,19 @@ function drawEmissive(view) {
     ctx.fillStyle = 'rgba(255,250,210,0.95)';
     ctx.beginPath(); ctx.ellipse(x, y - 0.8 * size, 1.1 * size, 2 * size * f, 0, 0, TAU); ctx.fill();
   };
-  for (const tc of G.torches) if (tc.x > view.x0 - 30 && tc.x < view.x1 + 30 && tc.y > view.y0 - 30 && tc.y < view.y1 + 30) flame(tc.x, tc.y - 10, 1.1, tc.seed);
+  for (const tc of G.torches) if (tc.x > view.x0 - 30 && tc.x < view.x1 + 30 && tc.y > view.y0 - 30 && tc.y < view.y1 + 30) flame(tc.x, tc.y - (tc.big ? 6 : 10), tc.big ? 1.9 : 1.1, tc.seed);
+  // the ward's eyes glow faintly; a ringing bell flashes
+  for (const pr of G.props) {
+    if (pr.x < view.x0 - 30 || pr.x > view.x1 + 30 || pr.y < view.y0 - 30 || pr.y > view.y1 + 30) continue;
+    if (pr.kind === 'ward') {
+      const a = 0.35 + Math.sin(t * 2.2 + pr.seed) * 0.15;
+      for (const ex of [-1.75, 1.75]) { const g = ctx.createRadialGradient(pr.x + ex, pr.y - 11.5, 0, pr.x + ex, pr.y - 11.5, 5); g.addColorStop(0, `rgba(200,160,255,${a})`); g.addColorStop(1, 'rgba(120,60,255,0)'); ctx.fillStyle = g; ctx.beginPath(); ctx.arc(pr.x + ex, pr.y - 11.5, 5, 0, TAU); ctx.fill(); }
+    } else if (pr.kind === 'bell' && pr.ring > 0) {
+      const g = ctx.createRadialGradient(pr.x, pr.y - 4, 0, pr.x, pr.y - 4, 22);
+      g.addColorStop(0, `rgba(255,220,120,${0.35 * Math.min(1, pr.ring)})`); g.addColorStop(1, 'rgba(255,180,60,0)');
+      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(pr.x, pr.y - 4, 22, 0, TAU); ctx.fill();
+    }
+  }
   for (const c of G.candles) if (c.x > view.x0 - 30 && c.x < view.x1 + 30 && c.y > view.y0 - 30 && c.y < view.y1 + 30) flame(c.x, c.y - 3, 0.55, c.seed);
   for (const f of G.flares) {
     const k = clamp((f.life - f.t) / 2, 0, 1) * (0.8 + Math.random() * 0.2);
@@ -886,6 +983,7 @@ async function boot() {
     document.getElementById('warn').classList.add('hidden');
   });
   MP.init();
+  if (!MULTIPLAYER) document.getElementById('btnFriend').classList.add('hidden');
   requestAnimationFrame(frame);
   await LoadUI.paint(); // one frame of the cave behind the menu, then the loading screen fades away
   LoadUI.finish();
