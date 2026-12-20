@@ -20,7 +20,7 @@ const Input = {
       if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'Tab'].includes(e.code)) e.preventDefault();
       if (e.repeat) { K.add(e.code); return; }
       K.add(e.code);
-      const map = { KeyQ: 'prev', KeyE: 'next', KeyR: 'eat', KeyT: 'drink', KeyH: 'heal', KeyG: 'flare', KeyM: 'map', Escape: 'pause', KeyP: 'pause', KeyZ: 'toolH', KeyX: 'toolP', Digit0: 'sel9', Minus: 'sel10', Equal: 'sel11' };
+      const map = { KeyQ: 'prev', KeyE: 'next', KeyR: 'eat', KeyT: 'drink', KeyH: 'heal', KeyG: 'flare', KeyM: 'map', Escape: 'pause', KeyP: 'pause', KeyZ: 'toolH', KeyX: 'toolP', Digit0: 'sel9', Minus: 'sel10', Equal: 'sel11', KeyB: 'sel12' };
       if (map[e.code]) this.actions.push(map[e.code]);
       const d = /^Digit([1-9])$/.exec(e.code);
       if (d) this.actions.push('sel' + (d[1] - 1));
@@ -170,7 +170,10 @@ const Input = {
     this.buildPressed = build && !this._buildPrev;
     this._buildPrev = build;
     this.buildHeld = build;
-    this.useHeld = K.has('KeyF') || this.mouse.r || this.touch.use;
+    const use = K.has('KeyF') || this.mouse.r || this.touch.use;
+    this.usePressed = use && !this._usePrev;
+    this._usePrev = use;
+    this.useHeld = use;
   },
   mouseActive() { return !this.isTouch && this.mouse.inside && performance.now() - this.mouse.moved < 2500; },
 };

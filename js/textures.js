@@ -453,6 +453,19 @@ function buildDecals() {
     gr.addColorStop(0, 'rgba(0,0,0,0.65)'); gr.addColorStop(1, 'rgba(0,0,0,0)');
     g.fillStyle = gr; g.fillRect(0, 0, 64, 64);
   }, 90)];
+  // an old web: threads out from the middle, rings between them, and something wrapped in it
+  Tex.decal.web = [0, 1].map((v) => mk((g, r) => {
+    const n = 8 + v, ends = [];
+    g.strokeStyle = 'rgba(225,230,235,0.42)'; g.lineWidth = 0.8;
+    for (let i = 0; i < n; i++) { const a = (i / n) * TAU + r() * 0.3, l = 22 + r() * 9; ends.push(a); g.beginPath(); g.moveTo(32, 32); g.lineTo(32 + Math.cos(a) * l, 32 + Math.sin(a) * l); g.stroke(); }
+    g.strokeStyle = 'rgba(225,230,235,0.3)';
+    for (let ring = 5; ring < 26; ring += 4 + r() * 2) {
+      g.beginPath();
+      ends.forEach((a, i) => { const x = 32 + Math.cos(a) * ring, y = 32 + Math.sin(a) * ring; g[i ? 'lineTo' : 'moveTo'](x, y); });
+      g.closePath(); g.stroke();
+    }
+    g.fillStyle = 'rgba(240,240,245,0.35)'; g.beginPath(); g.ellipse(32 + r() * 6, 32 - r() * 6, 3, 4.5, 0.4, 0, TAU); g.fill();
+  }, 97 + v));
   Tex.decal.claw = [0, 1].map((v) => mk((g, r) => {
     const a = r() * TAU;
     g.save(); g.translate(32, 32); g.rotate(a);
@@ -626,6 +639,28 @@ function buildIcons() {
     noShadow(g);
     g.fillStyle = 'rgba(230,210,255,0.45)'; g.beginPath(); g.moveTo(22, 16); g.lineTo(40, 10); g.lineTo(30, 30); g.closePath(); g.fill();
     g.strokeStyle = 'rgba(200,170,255,0.5)'; g.lineWidth = 1; g.beginPath(); g.moveTo(30, 30); g.lineTo(42, 52); g.stroke();
+  });
+  draw('silk', (g) => {
+    // a pale skein of thread
+    shadow(g);
+    g.fillStyle = grad(g, 14, 16, 50, 50, '#ffffff', '#a8b4c4'); g.beginPath(); g.ellipse(32, 34, 18, 14, -0.3, 0, TAU); g.fill();
+    noShadow(g);
+    g.strokeStyle = 'rgba(120,135,160,0.55)'; g.lineWidth = 1.2;
+    for (let i = -3; i <= 3; i++) { g.beginPath(); g.ellipse(32, 34, 17 - Math.abs(i) * 2, 13, -0.3 + i * 0.22, 0, Math.PI); g.stroke(); }
+    g.strokeStyle = 'rgba(235,240,250,0.85)'; g.lineWidth = 1.2; g.beginPath(); g.moveTo(46, 26); g.quadraticCurveTo(56, 16, 50, 8); g.stroke();
+    g.fillStyle = 'rgba(255,255,255,0.7)'; g.beginPath(); g.ellipse(26, 28, 5, 2, -0.5, 0, TAU); g.fill();
+  });
+  draw('pelt', (g) => {
+    // a stretched hide with ragged edges
+    shadow(g);
+    g.fillStyle = grad(g, 10, 10, 54, 54, '#a07850', '#4a3020');
+    g.beginPath();
+    const pts = [[32, 8], [40, 14], [52, 12], [50, 24], [56, 34], [48, 42], [50, 54], [38, 50], [32, 58], [26, 50], [14, 54], [16, 42], [8, 34], [14, 24], [12, 12], [24, 14]];
+    pts.forEach(([x, y], i) => g[i ? 'lineTo' : 'moveTo'](x, y)); g.closePath(); g.fill();
+    noShadow(g);
+    g.strokeStyle = 'rgba(40,24,12,0.5)'; g.lineWidth = 1;
+    for (let i = 0; i < 9; i++) { const x = 20 + (i % 3) * 10, y = 22 + Math.floor(i / 3) * 10; g.beginPath(); g.moveTo(x, y); g.lineTo(x + 3, y + 5); g.stroke(); }
+    g.fillStyle = 'rgba(210,170,120,0.35)'; g.beginPath(); g.ellipse(32, 30, 8, 12, 0, 0, TAU); g.fill();
   });
   draw('flask', (g) => {
     shadow(g);
@@ -824,6 +859,18 @@ function buildIcons() {
     g.fillStyle = '#2a2826'; g.beginPath(); g.ellipse(32, 34, 18, 12, 0, 0, TAU); g.fill();
     g.fillStyle = grad(g, 0, 26, 0, 44, 'rgba(110,190,230,0.95)', 'rgba(30,90,150,0.95)'); g.beginPath(); g.ellipse(32, 35, 15, 9, 0, 0, TAU); g.fill();
     g.fillStyle = 'rgba(255,255,255,0.4)'; g.beginPath(); g.ellipse(27, 32, 5, 1.6, -0.2, 0, TAU); g.fill();
+  });
+  draw('b_bed', (g) => {
+    // seen from above: a wooden frame, a silk pillow and a pelt blanket
+    shadow(g);
+    g.fillStyle = grad(g, 12, 0, 52, 0, '#7a5230', '#4a2e14'); g.beginPath(); g.roundRect(13, 6, 38, 54, 4); g.fill();
+    noShadow(g);
+    g.fillStyle = '#d8d2c4'; g.beginPath(); g.roundRect(17, 10, 30, 46, 3); g.fill();
+    g.fillStyle = grad(g, 0, 12, 0, 22, '#ffffff', '#b4bccc'); g.beginPath(); g.roundRect(20, 12, 24, 11, 5); g.fill();
+    g.fillStyle = grad(g, 0, 26, 0, 56, '#a07850', '#5a3a22'); g.beginPath(); g.moveTo(16, 28); g.lineTo(48, 28); g.lineTo(49, 56); g.lineTo(15, 56); g.closePath(); g.fill();
+    g.strokeStyle = 'rgba(40,24,12,0.45)'; g.lineWidth = 1;
+    for (let i = 0; i < 6; i++) { g.beginPath(); g.moveTo(20 + i * 5, 33 + (i % 2) * 6); g.lineTo(22 + i * 5, 38 + (i % 2) * 6); g.stroke(); }
+    g.fillStyle = 'rgba(255,255,255,0.18)'; g.fillRect(16, 28, 32, 2);
   });
   draw('b_torch', (g) => {
     shadow(g);

@@ -47,6 +47,7 @@ function newGame(seed) {
   G.monsters = []; G.pickups = []; G.torches = []; G.traps = []; G.flares = []; G.candles = []; G.decals = []; G.props = [];
   G.fx = new Particles(); G.floats = new FloatTexts();
   G.time = 0; G.shake = 0; G.flash = 0; G.pulse = 0; G.scare = 0; G.punch = 0; G.blackout = 0; G.phantomT = rr(14, 24); G.phantoms = []; G.nextSpawn = 300; G.monsterCount = 0; G.warned = false;
+  G.bed = null; G.day = 1; G.sleep = null; G.sleepCd = 0; G.wakeFade = 0;
   G.cam.x = G.player.x; G.cam.y = G.player.y;
   populate(gen);
   // the first monster sleeps in a cavern far away, but not so far that it never finds you
@@ -139,6 +140,17 @@ function populate(gen) {
     addDecal('bones', o.x * TILE + 16, o.y * TILE + 16, 26, rng() * TAU, 0.9);
     G.pickups.push(mkPickup('bone', 1 + Math.floor(rng() * 2), o.x * TILE + rr(8, 24), o.y * TILE + rr(8, 24)));
   }
+  // rare bed materials: silk in old webs deep down, pelts left with the dead
+  for (let k = 0; k < n(9); k++) {
+    const o = randOpen(25);
+    addDecal('web', o.x * TILE + 16, o.y * TILE + 16, 46, rng() * TAU, 0.85);
+    G.pickups.push(mkPickup('silk', rng() < 0.35 ? 2 : 1, o.x * TILE + rr(10, 22), o.y * TILE + rr(10, 22)));
+  }
+  for (let k = 0; k < n(7); k++) {
+    const o = randOpen(18);
+    addDecal('skeleton', o.x * TILE + 16, o.y * TILE + 16, 30, rng() * TAU, 1);
+    G.pickups.push(mkPickup('pelt', 1, o.x * TILE + rr(8, 24), o.y * TILE + rr(8, 24)));
+  }
   // glowing mushrooms grow against walls
   for (let k = 0; k < n(70); k++) {
     const o = randOpen(3);
@@ -216,6 +228,61 @@ G.burstWard = (i, m) => {
   addDecal('bones', pr.x, pr.y, 26, Math.random() * TAU, 1);
   if (d < 14 * TILE) { G.toast('Your bone ward burst and threw it back!', ''); G.shake = Math.max(G.shake, 6 * vol); }
 };
+// ---------- your bed ----------
+// close enough to sleep, and not aiming at something else to dig or drink
+G.nearBed = (tg) => {
+  const b = G.bed, p = G.player;
+  if (!b || !p || !p.alive || dist(b.x, b.y, p.x, p.y) > 46) return false;
+  if (!tg || (Math.floor(b.x / TILE) === tg.tx && Math.floor(b.y / TILE) === tg.ty)) return true;
+  const t = G.world.get(tg.tx, tg.ty);
+  return !TD[t].solid && t !== T.WATER && G.world.tileAt(p.x, p.y) !== T.WATER;
+};
+const DREAMS = ['You dream of the sky.', 'Something breathes, close by.', 'You hear digging, far away.', 'You dream of scratching.', 'Someone whispers your name.', 'You dream you got out.'];
+G.trySleep = () => {
+  const p = G.player;
+  if (G.sleep || !G.bed || !p.alive || G.sleepCd > 0) return;
+  const no = (msg) => { G.toast(msg, 'warn'); Sound.deny(); G.sleepCd = 0.8; };
+  if (G.monsters.some((m) => m.state === 'hunt' || m.state === 'stare')) return no('You cannot sleep while it hunts you.');
+  if (G.monsters.some((m) => m.state !== 'dormant' && dist(m.x, m.y, p.x, p.y) < 16 * TILE)) return no('You cannot sleep. It is too close.');
+  if (p.hunger < SLEEP.need) return no('You are too hungry to sleep. Eat something first.');
+  if (p.thirst < SLEEP.need) return no('You are too thirsty to sleep. Drink something first.');
+  G.sleep = { t: 0, hp0: p.hp, h0: p.hunger, w0: p.thirst, dream: DREAMS[Math.floor(Math.random() * DREAMS.length)] };
+  p.x = G.bed.x; p.y = G.bed.y; p.vx = p.vy = p.kx = p.ky = 0; p.face = -Math.PI / 2; p.mineIdx = -1;
+  Sound.setMuffled(true); Sound.sleep();
+  UI.dirty = true;
+};
+// a night passes in a few seconds; the world runs faster meanwhile, so it can still find you
+function sleepTick(dt) {
+  const s = G.sleep, p = G.player;
+  s.t += dt;
+  const k = clamp(s.t / SLEEP.dur, 0, 1);
+  p.hp = Math.max(p.hp, lerp(s.hp0, 100, k));
+  p.hunger = Math.max(0, s.h0 - SLEEP.hunger * k);
+  p.thirst = Math.max(0, s.w0 - SLEEP.thirst * k);
+  p.vx = p.vy = 0; p.stam = 100; p.exhausted = false;
+  G.time += dt * (SLEEP.fast - 1);
+  // you wake when it gets close, so walls around your bed buy you time to run
+  if (G.monsters.some((m) => m.state !== 'dormant' && dist(m.x, m.y, p.x, p.y) < 6 * TILE)) G.wake('near');
+  else if (s.t >= SLEEP.dur) G.wake(false);
+}
+// why: 'attack', 'near' or 'bell' cut the night short (no new day); nothing = you slept the night through
+G.wake = (why) => {
+  const p = G.player;
+  if (!G.sleep) return;
+  G.sleep = null; G.sleepCd = 2; G.wakeFade = why ? 0.45 : 1;
+  Sound.setMuffled(G.state === 'pause');
+  if (why) {
+    G.toast({ attack: 'You wake to claws! RUN!', near: 'You jolt awake. Something is right outside!', bell: 'Your bell woke you. It is coming!' }[why], 'dread');
+    G.scare = Math.max(G.scare, why === 'attack' ? 0.6 : 0.3);
+    G.shake = Math.max(G.shake, 4);
+  } else {
+    G.day++;
+    p.hp = 100;
+    G.toast(`Day ${G.day}. You feel rested, but hungry and thirsty.`, 'gold');
+    Sound.wake();
+  }
+  UI.dirty = true;
+};
 const DIRS = ['east', 'south-east', 'south', 'south-west', 'west', 'north-west', 'north', 'north-east'];
 G.dirName = (dx, dy) => DIRS[((Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) % 8) + 8) % 8];
 G.nearestMonster = (x, y) => {
@@ -233,6 +300,11 @@ G.tapBuild = (pt) => {
   if (!p.alive || !pt) return;
   const wx = G.cam.x + (pt.x * G.dpr - G.W / 2) / z, wy = G.cam.y + (pt.y * G.dpr - G.H / 2) / z;
   const tx = Math.floor(wx / TILE), ty = Math.floor(wy / TILE), cx = tx * TILE + 16, cy = ty * TILE + 16;
+  const b = G.bed;
+  if (b && Math.floor(b.x / TILE) === tx && Math.floor(b.y / TILE) === ty && dist(b.x, b.y, p.x, p.y) < 3.3 * TILE) {
+    if (G.nearBed()) G.trySleep(); else G.toast('Walk up to your bed to sleep.', '');
+    return;
+  }
   G.tapMark = { tx, ty, t: 0.5 };
   if (dist(cx, cy, p.x, p.y) > 3.3 * TILE) { G.toast('Too far away. Tap a spot closer to you.', 'warn'); Sound.deny(); G.tapMark.bad = true; return; }
   if (p.buildCd > 0) return;
@@ -309,7 +381,7 @@ G.gameOver = () => {
   const title = { monster: 'It caught you', starved: 'You starved in the dark', thirst: 'You died of thirst' }[p.cause] || 'You died';
   setTimeout(() => {
     document.getElementById('overTitle').textContent = title;
-    document.getElementById('overTime').textContent = `You survived ${fmtTime(G.time)}`;
+    document.getElementById('overTime').textContent = `You survived ${fmtTime(G.time)} · Day ${G.day}`;
     document.getElementById('overStats').textContent =
       `${p.stats.built} things built · ${p.stats.mined} tiles dug · ${p.stats.found} relics and tools found` +
       (G.time > best ? ' · New best!' : ` · Best ${fmtTime(best)}`);
@@ -342,7 +414,7 @@ G.leaveGame = async () => {
 };
 G.pause = (on) => {
   if (on && G.state === 'play') { G.state = 'pause'; document.getElementById('pause').classList.remove('hidden'); Sound.setMuffled(true); }
-  else if (!on && G.state === 'pause') { G.state = 'play'; document.getElementById('pause').classList.add('hidden'); Sound.setMuffled(false); }
+  else if (!on && G.state === 'pause') { G.state = 'play'; document.getElementById('pause').classList.add('hidden'); Sound.setMuffled(!!G.sleep); }
 };
 
 // ---------- per-frame update ----------
@@ -378,7 +450,7 @@ function handleActions() {
     if (a === 'pause') { if (G.state === 'play') G.pause(true); else if (G.state === 'pause') G.pause(false); continue; }
     if (a === 'blur') { if (G.state === 'play') G.pause(true); continue; }
     if (a === 'map') { UI.toggleMap(); continue; }
-    if (G.state !== 'play') continue;
+    if (G.state !== 'play' || G.sleep) continue;
     const p = G.player;
     if (a === 'tap') { G.tapBuild(Input.tapAt); continue; }
     if (a === 'prev') G.select(p.sel - 1);
@@ -400,12 +472,16 @@ function update(dt) {
   Net.tick(dt);
   if (playing) {
     G.time += dt;
-    computeTarget();
-    p.update(dt, Input);
+    if (G.sleep) sleepTick(dt);
+    else { computeTarget(); p.update(dt, Input); }
   }
-  // in a game together the world keeps going while you pause
+  G.sleepCd -= dt; G.wakeFade = Math.max(0, G.wakeFade - dt * 0.8);
+  // in a game together the world keeps going while you pause; while you sleep it runs faster
   if (playing || G.state === 'dead' || (G.state === 'pause' && Net.role)) {
-    for (const m of G.monsters) { if (Net.role === 'guest') m.puppet(dt); else m.update(dt); }
+    const reps = playing && G.sleep ? SLEEP.fast : 1;
+    for (let r = 0; r < reps && (r === 0 || G.sleep); r++) {
+      for (const m of G.monsters) { if (Net.role === 'guest') m.puppet(dt); else m.update(dt); }
+    }
   }
 
   // creeping dread before it wakes
@@ -452,14 +528,16 @@ function update(dt) {
         G.toast(`Found the ${it.name}: ${it.desc.charAt(0).toLowerCase() + it.desc.slice(1)}`, 'gold');
         G.fx.burst(20, () => ({ x: pk.x, y: pk.y, vx: rr(-80, 80), vy: rr(-80, 80), life: rr(0.5, 1), size: 1.6, col: '#ffd890', glow: true, drag: 2.5 }));
       } else {
-        Sound.pickup(false);
-        G.floats.add(pk.x, pk.y - 8, `+${pk.n} ${it.name.toLowerCase()}`, '#f0d9a8');
+        Sound.pickup(!!it.rare);
+        G.floats.add(pk.x, pk.y - 8, `+${pk.n} ${it.name.toLowerCase()}`, it.rare ? '#cfe6ff' : '#f0d9a8');
+        if (it.rare && !p.warned['found_' + pk.id]) { p.warned['found_' + pk.id] = true; G.toast(`Found ${it.name.toLowerCase()}. ${it.desc}`, 'gold'); }
       }
       continue;
     }
     // glints help you spot loot in the dark
-    if (!pk.glow && Math.random() < dt * (pk.unique ? 2 : 0.35) && dist(pk.x, pk.y, p.x, p.y) < 12 * TILE) {
-      G.fx.add({ x: pk.x + rr(-4, 4), y: pk.y - 3 + rr(-4, 4), life: 0.45, size: pk.unique ? 2.4 : 1.6, size2: 0.2, col: pk.unique ? '#ffd890' : '#ffffff', glow: true, drag: 0, alpha: 0.9 });
+    const rare = ITEMS[pk.id].rare;
+    if (!pk.glow && Math.random() < dt * (pk.unique ? 2 : rare ? 1.3 : 0.35) && dist(pk.x, pk.y, p.x, p.y) < 12 * TILE) {
+      G.fx.add({ x: pk.x + rr(-4, 4), y: pk.y - 3 + rr(-4, 4), life: 0.45, size: pk.unique || rare ? 2.4 : 1.6, size2: 0.2, col: pk.unique ? '#ffd890' : rare ? '#cfe6ff' : '#ffffff', glow: true, drag: 0, alpha: 0.9 });
     }
   }
 
@@ -482,7 +560,7 @@ function update(dt) {
     const sp = t.big ? 7 : 2;
     G.fx.add({ x: t.x + rr(-sp, sp), y: t.y - (t.big ? 10 : 8), vx: rr(-12, 12), vy: rr(-30, -10) * (t.big ? 1.5 : 1), life: rr(0.6, 1.4), size: t.big ? 1.5 : 1.2, col: '#ffb060', glow: true, drag: 1 });
   }
-  if (playing) updateProps(dt);
+  if (playing) updateProps(G.sleep ? dt * SLEEP.fast : dt);
 
   G.fx.update(dt, w, G);
   G.floats.update(dt);
@@ -581,6 +659,7 @@ function updateProps(dt) {
         }
       } else if (pr.cd <= 0 && G.monsters.some((m) => m.state !== 'dormant' && dist(m.x, m.y, pr.x, pr.y) < 7 * TILE)) {
         pr.ring = 2.6; pr.strikeT = 0; pr.cd = 12;
+        if (G.sleep) G.wake('bell');
         const d = dist(pr.x, pr.y, p.x, p.y);
         G.toast(d > 6 * TILE ? `Your bell is ringing, to the ${G.dirName(pr.x - p.x, pr.y - p.y)}!` : 'Your bell is ringing! It is here!', 'dread');
       }
@@ -768,7 +847,9 @@ function drawWorldObjects(view) {
   for (const pr of G.props) {
     if (!inV(pr.x, pr.y)) continue;
     ctx.fillStyle = 'rgba(0,0,0,0.45)'; ctx.beginPath(); ctx.ellipse(pr.x + 1.5, pr.y + 8, 9, 3.5, 0, 0, TAU); ctx.fill();
-    if (pr.kind === 'basin') {
+    if (pr.kind === 'bed') {
+      ctx.drawImage(Tex.icon.b_bed, pr.x - 17, pr.y - 17, 34, 34);
+    } else if (pr.kind === 'basin') {
       ctx.drawImage(Tex.icon.b_basin, pr.x - 13, pr.y - 12, 26, 26);
       // empty basins show dark stone; the water rises as it fills
       ctx.globalAlpha = 1 - pr.fill;
@@ -944,6 +1025,27 @@ function render() {
   ctx.translate(-ox, -oy); ctx.fillRect(0, 0, W + 160, H + 160);
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.globalAlpha = 1;
+  // asleep: the screen goes dark, a dream, then the new day
+  const dark = G.sleep ? Math.min(1, G.sleep.t / 0.9) : G.wakeFade;
+  if (dark > 0.01) {
+    ctx.fillStyle = `rgba(2,2,5,${0.96 * dark})`; ctx.fillRect(0, 0, W, H);
+    if (G.sleep) {
+      const t = G.sleep.t, u = Math.min(W, H) / 420;
+      const a1 = clamp((t - 0.7) / 0.6, 0, 1) * clamp((2.9 - t) / 0.5, 0, 1), a2 = clamp((t - 3) / 0.6, 0, 1);
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      if (a1 > 0) {
+        ctx.globalAlpha = a1; ctx.fillStyle = '#a8c4dc'; ctx.font = `italic ${Math.round(22 * u)}px Georgia, serif`;
+        ctx.fillText('You sleep...', W / 2, H / 2 - 16 * u);
+        ctx.globalAlpha = a1 * 0.75; ctx.fillStyle = '#c8b8a4'; ctx.font = `italic ${Math.round(15 * u)}px Georgia, serif`;
+        ctx.fillText(G.sleep.dream, W / 2, H / 2 + 18 * u);
+      }
+      if (a2 > 0) {
+        ctx.globalAlpha = a2; ctx.fillStyle = '#e8dccb'; ctx.font = `600 ${Math.round(40 * u)}px Georgia, serif`;
+        ctx.fillText(`Day ${G.day + 1}`, W / 2, H / 2);
+      }
+      ctx.globalAlpha = 1; ctx.textAlign = 'start'; ctx.textBaseline = 'alphabetic';
+    }
+  }
   if (G.scare > 0.03) tearScreen(G.scare);
 }
 

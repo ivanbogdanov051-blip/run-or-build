@@ -48,7 +48,8 @@ button{font:inherit;color:inherit;cursor:pointer;touch-action:none}
 #gear .mat b{font-size:12.5px;text-shadow:0 1px 2px #000}
 
 #clock{position:absolute;left:50%;top:calc(10px + var(--safeT));transform:translateX(-50%);
-  font:600 20px/1 Georgia,"Times New Roman",serif;letter-spacing:.06em;color:#d9cbb5;text-shadow:0 2px 6px #000}
+  font:600 20px/1 Georgia,"Times New Roman",serif;letter-spacing:.06em;color:#d9cbb5;text-shadow:0 2px 6px #000;text-align:center}
+#clock .day{display:block;margin-top:3px;font:600 11px/1 system-ui,sans-serif;letter-spacing:.14em;text-transform:uppercase;color:#a8c4dc}
 
 #topRight{position:absolute;right:calc(12px + var(--safeR));top:calc(10px + var(--safeT));display:flex;flex-direction:column;align-items:flex-end;gap:6px}
 #minimap{width:120px;height:120px;border-radius:6px;border:1px solid var(--line);background:rgba(0,0,0,.6);image-rendering:pixelated}
@@ -90,6 +91,8 @@ button{font:inherit;color:inherit;cursor:pointer;touch-action:none}
 .hs .c i img{width:14px;height:14px}
 .hs .c i.no{color:#e0675b}
 .hs .k{position:absolute;left:4px;top:1px;font-size:10px;color:var(--dim)}
+.hs.done img{opacity:.4}
+.hs .c i.ok{color:#a8c4dc;font-weight:600}
 .hs.sel{border-color:var(--amber);box-shadow:0 0 0 1px var(--amber),0 0 14px rgba(224,160,80,.35);background:rgba(40,26,10,.72)}
 .hs.lock img{opacity:.3;filter:grayscale(1)}
 .hs.lock::after{content:"";position:absolute;left:50%;top:9px;width:20px;height:22px;margin-left:-10px;
@@ -118,12 +121,13 @@ body.touch .hs .k,body.touch .cs .k{display:none}
 #tBuild{right:92px;bottom:0;border-color:rgba(224,160,80,.45)}
 #tSprint{right:8px;bottom:94px}
 body.touch #hotbar{bottom:calc(14px + var(--safeB))}
-body.touch #hotbar .hs{width:54px;height:58px}
-body.touch #hotbar .hs img{width:30px;height:30px}
+body.touch #hotbar .hs{height:58px}
+body.touch #hotbar .hs>img{width:30px;height:30px}
 body.touch .hs .c{font-size:10px;gap:1px}
 body.touch .hs .c i img{width:11px;height:11px}
-/* phones: every build visible at once, two rows of six */
-body.touch #hotbar .slots{display:grid;grid-template-columns:repeat(6,54px);gap:5px;max-width:none;overflow:visible}
+/* phones: every build visible at once, in two rows; the slots shrink a little on narrow phones */
+body.touch #hotbar .slots{display:grid;grid-template-columns:repeat(7,minmax(0,52px));gap:4px;width:min(388px,calc(100vw - 16px));max-width:none;overflow:visible}
+body.touch #hotbar .hs{width:auto}
 body.touch .hbArrow{display:none}
 
 @media (max-width:900px){

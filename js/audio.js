@@ -278,6 +278,9 @@ const Sound = (() => {
     saved() {
       [130.8, 196, 261.6, 329.6].forEach((f, i) => tone({ freq: f, type: 'triangle', dur: 2.2, attack: 0.25, vol: 0.12, delay: i * 0.05, wet: 0.9 }));
     },
+    // falling asleep: a slow low hum; waking: a soft rising chord
+    sleep() { [65.4, 98, 130.8].forEach((f, i) => tone({ freq: f, type: 'sine', dur: 4, attack: 1.4, vol: 0.5, delay: i * 0.35, wet: 0.95 })); },
+    wake() { [196, 246.9, 293.7, 392].forEach((f, i) => tone({ freq: f, type: 'triangle', dur: 1.8, attack: 0.08, vol: 0.09, delay: 0.25 + i * 0.12, wet: 0.85 })); },
     breath() { if (can('breath', 0.9)) noise({ dur: 0.55, type: 'bandpass', freq: 850, Q: 1, vol: 0.12, wet: 0.1, attack: 0.15 }); },
     rumble(vol, pan) { noise({ dur: 2.2, brown: true, type: 'lowpass', freq: 260, freqEnd: 90, vol, pan, attack: 0.5, wet: 0.6 }); },
     whisper(vol, pan) { noise({ dur: 1.4, type: 'bandpass', freq: rr(2500, 4200), Q: 6, vol, pan, attack: 0.5, wet: 0.9 }); },

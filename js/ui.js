@@ -17,7 +17,7 @@ const UI = {
 
     // hotbar
     // a row that scrolls sideways when it doesn't fit: drag or flick it, or use the arrows; a tap picks
-    const keyName = (i) => (i < 9 ? String(i + 1) : ['0', '-', '='][i - 9] || '');
+    const keyName = (i) => (i < 9 ? String(i + 1) : ['0', '-', '=', 'B'][i - 9] || '');
     this.els.hotbar.innerHTML = '<div class="name"></div><div class="slots">' + BUILDS.map((b, i) =>
       `<button class="hs" data-i="${i}" aria-label="${b.name}"><span class="k">${keyName(i)}</span><img src="${Tex.iconURL[b.id]}" alt=""><span class="c"></span></button>`).join('') + '</div>' +
       '<button class="hbArrow l hidden" aria-label="Scroll builds left">&#8249;</button><button class="hbArrow r hidden" aria-label="Scroll builds right">&#8250;</button>';
@@ -133,7 +133,7 @@ const UI = {
     set('stam', p.stam, false);
     this.els.stam.classList.toggle('exh', p.exhausted);
     const ct = fmtTime(G.time);
-    if (this.els.clock.textContent !== ct) this.els.clock.textContent = ct;
+    if (this.clockT !== ct || this.clockD !== G.day) { this.clockT = ct; this.clockD = G.day; this.els.clock.innerHTML = `${ct}<span class="day">Day ${G.day}</span>`; }
 
     // contextual label on the mobile USE button
     if (Input.isTouch) {
@@ -141,6 +141,7 @@ const UI = {
       const tg = G.target;
       const m = G.nearestMonster(p.x, p.y);
       if (m && m.state !== 'dormant' && p.bashCd <= 0 && dist(p.x, p.y, m.x, m.y) < 48) label = 'BASH';
+      else if (G.nearBed(tg)) label = 'SLEEP';
       else if (tg) {
         const t = G.world.get(tg.tx, tg.ty);
         if (t === T.WATER || G.world.tileAt(p.x, p.y) === T.WATER) label = 'DRINK';
@@ -161,13 +162,14 @@ const UI = {
       s.classList.toggle('sel', i === p.sel);
       s.classList.toggle('lock', p.H.tier < b.req);
       const cost = Object.entries(b.cost).map(([k, v]) => `${v} ${ITEMS[k].name.toLowerCase()}`).join(' + ');
-      const c = s.querySelector('.c');
-      c.innerHTML = Object.entries(b.cost).map(([k, v]) =>
+      const c = s.querySelector('.c'), done = b.once && !!G.bed;
+      s.classList.toggle('done', done);
+      c.innerHTML = done ? '<i class="ok">built</i>' : Object.entries(b.cost).map(([k, v]) =>
         `<i class="${p.count(k) < v ? 'no' : ''}"><img src="${Tex.iconURL[k]}" alt="">${v}</i>`).join('');
-      s.title = `${b.name}: ${cost}`;
+      s.title = done ? `${b.name}: you have one. It is on your map.` : `${b.name}: ${cost}`;
     });
     const b = BUILDS[p.sel];
-    this.nameEl.textContent = `${b.name} · ${Object.entries(b.cost).map(([k, v]) => `${v} ${ITEMS[k].name.toLowerCase()}`).join(' + ')}`;
+    this.nameEl.textContent = b.once && G.bed ? `${b.name} · built, look for it on your map` : `${b.name} · ${Object.entries(b.cost).map(([k, v]) => `${v} ${ITEMS[k].name.toLowerCase()}`).join(' + ')}`;
     // when you pick another build (keys, wheel), bring it into view; otherwise leave the row where you scrolled it
     const selEl = this.slots[p.sel], row = this.slotRow;
     if (selEl && p.sel !== this.lastSel && row.scrollWidth > row.clientWidth + 2) {
@@ -195,6 +197,26 @@ const UI = {
       MATS.filter((k, i) => i < 4 || p.count(k) > 0).map((k) => `<div class="mat" title="${ITEMS[k].name}"><img src="${Tex.iconURL[k]}" alt="${ITEMS[k].name}"><b>${p.count(k)}</b></div>`).join('');
   },
 
+  // your bed: a bed picture in a soft ring; far away it sits on the edge with an arrow toward it
+  drawBedMark(g, S, z, px, py) {
+    const b = G.bed, e = S / 2 - 11;
+    let bx = (b.x / TILE - px) * z, by = (b.y / TILE - py) * z;
+    const off = Math.max(Math.abs(bx), Math.abs(by)) > e;
+    if (off) { const k = e / Math.max(Math.abs(bx), Math.abs(by)); bx *= k; by *= k; }
+    const x = S / 2 + bx, y = S / 2 + by, r = 8.5;
+    g.save();
+    g.shadowColor = '#bfe2ff'; g.shadowBlur = 8;
+    g.fillStyle = 'rgba(16,30,44,0.92)'; g.beginPath(); g.arc(x, y, r, 0, TAU); g.fill();
+    g.shadowBlur = 0; g.lineWidth = 1.5; g.strokeStyle = '#bfe2ff'; g.stroke();
+    g.drawImage(Tex.icon.b_bed, x - 7, y - 7, 14, 14);
+    if (off) {
+      const a = Math.atan2(by, bx);
+      g.translate(x + Math.cos(a) * (r + 1), y + Math.sin(a) * (r + 1)); g.rotate(a);
+      g.fillStyle = '#bfe2ff'; g.beginPath(); g.moveTo(5, 0); g.lineTo(-1, -4); g.lineTo(-1, 4); g.closePath(); g.fill();
+    }
+    g.restore();
+  },
+
   drawMap() {
     const g = this.mapCtx, c = this.els.map, S = c.width, p = G.player;
     g.setTransform(1, 0, 0, 1, 0, 0);
@@ -208,7 +230,7 @@ const UI = {
     for (const t of G.torches) if (G.world.explored[Math.floor(t.y / TILE) * G.world.w + Math.floor(t.x / TILE)]) { const k = t.big ? 1 : 0.6; g.fillRect(t.x / TILE - k, t.y / TILE - k, k * 2, k * 2); }
     // your bells (flashing while they ring) and wards
     for (const pr of G.props) {
-      if (pr.kind === 'basin') continue;
+      if (pr.kind === 'basin' || pr.kind === 'bed') continue;
       g.fillStyle = pr.kind === 'ward' ? '#c8a8ff' : pr.ring > 0 && Math.sin(performance.now() / 70) > 0 ? '#fff2b0' : '#d8a830';
       const k = pr.kind === 'bell' && pr.ring > 0 ? 1.6 : 0.8;
       g.fillRect(pr.x / TILE - k, pr.y / TILE - k, k * 2, k * 2);
@@ -231,6 +253,7 @@ const UI = {
       }
     }
     g.setTransform(1, 0, 0, 1, 0, 0);
+    if (G.bed) this.drawBedMark(g, S, z, px, py);
     // monsters: a big pulsing red circle; one off the edge of the map is pinned to the edge, pointing the way
     const pulse = 0.75 + 0.25 * Math.sin(performance.now() / 160), R = S * 0.085, edge = S / 2 - R - 2;
     for (const m of G.monsters) {

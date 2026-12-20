@@ -148,6 +148,7 @@ class Player {
   tryBuild(tg, fresh) {
     const b = BUILDS[this.sel], w = G.world;
     const { tx, ty } = tg;
+    if (b.place === 'bed' && G.bed) return this.fail('You already have a bed. It is on your map.', fresh);
     if (this.H.tier < b.req) return this.fail(`${b.name} needs a stronger hammer`, fresh);
     if (!this.canAfford(b.cost)) return this.fail(`Not enough materials for a ${b.name.toLowerCase()}`, fresh);
     const t = w.get(tx, ty);
@@ -171,7 +172,12 @@ class Player {
       if (t === T.WATER) return this.fail(`Can't put a ${b.name.toLowerCase()} in water`, fresh);
       if (b.place === 'brazier') { G.addTorch(cx, cy, true); Sound.build('stone'); Sound.flare(); }
       else if (b.place === 'trap') { G.traps.push({ x: cx, y: cy, armed: true }); Net.edit('p', cx, cy); Sound.build('metal'); }
-      else {
+      else if (b.place === 'bed') {
+        G.bed = { kind: 'bed', x: cx, y: cy, seed: Math.random() * 10 };
+        G.props.push(G.bed);
+        Sound.build('wood');
+        G.toast(Input.isTouch ? 'Your bed is built and on your map. Tap it, or press USE beside it, to sleep.' : 'Your bed is built and on your map. Press F beside it to sleep.', 'gold');
+      } else {
         G.props.push({ kind: b.place, x: cx, y: cy, cd: 0, ring: 0, fill: 0, seed: Math.random() * 10 });
         Sound.build(b.place === 'bell' ? 'metal' : b.place === 'ward' ? 'wood' : 'stone');
         if (b.place === 'bell') Sound.bell(0.25, 0);
@@ -205,7 +211,9 @@ class Player {
     }
     const { tx, ty } = tg;
     const t = w.get(tx, ty), d = TD[t];
-    // 2) drink
+    // 2) sleep in your bed
+    if (G.nearBed(tg)) { if (Input.usePressed) G.trySleep(); return; }
+    // 3) drink
     if (t === T.WATER || w.tileAt(this.x, this.y) === T.WATER) {
       if (this.drinkCd <= 0) {
         this.thirst = Math.min(100, this.thirst + 12);
@@ -288,6 +296,7 @@ class Player {
 
   hurt(dmg, sx, sy, cause) {
     if (!this.alive || this.invuln > 0) return;
+    if (G.sleep) G.wake('attack'); // woken by it
     // the saint's idol takes the killing blow instead of you, once
     if (this.hp - dmg <= 0 && this.relics.has('idol')) {
       this.relics.delete('idol');

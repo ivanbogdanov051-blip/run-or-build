@@ -52,6 +52,9 @@ const ITEMS = {
   gold:    { name: 'Gold', kind: 'mat' },
   bone:    { name: 'Bone', kind: 'mat' },
   obsidian: { name: 'Obsidian', kind: 'mat' },
+  // rare: only for the bed
+  silk:    { name: 'Cave silk', kind: 'mat', rare: true, desc: 'Rare. Spun by something in the deep webs. Used to make a bed.' },
+  pelt:    { name: 'Old pelt', kind: 'mat', rare: true, desc: 'Rare. A fur left by someone who never got out. Used to make a bed.' },
   // consumables
   flask:   { name: 'Water flask', kind: 'use', thirst: 40, key: 'T' },
   energy:  { name: 'Energy drink', kind: 'use', thirst: 20, stamina: 100, buff: 20, key: 'T' },
@@ -104,7 +107,7 @@ const CRATE_UNIQUE = 0.22; // chance a crate also holds a tool or relic you don'
 const USE_ORDER = ['flask', 'energy', 'beans', 'jerky', 'glowcap', 'bandage', 'medkit', 'flare'];
 
 // ---------- what you can build ----------
-// req = hammer tier needed. Keys 1-9, 0, - and = pick them.
+// req = hammer tier needed. Keys 1-9, 0, -, = and B pick them. once = you can only ever have one.
 const BUILDS = [
   { id: 'b_wood', name: 'Barricade', tile: T.W_WOOD, cost: { wood: 3 }, req: 0 },
   { id: 'b_stone', name: 'Stone wall', tile: T.W_STONE, cost: { stone: 3 }, req: 0 },
@@ -118,8 +121,11 @@ const BUILDS = [
   { id: 'b_bell', name: 'Alarm bell', place: 'bell', cost: { gold: 1, wood: 1 }, req: 0, tip: 'Rings when it comes near.' },
   { id: 'b_ward', name: 'Bone ward', place: 'ward', cost: { bone: 4, coal: 1 }, req: 1, tip: 'Shatters when it comes close and throws it back.' },
   { id: 'b_basin', name: 'Water basin', place: 'basin', cost: { stone: 4 }, req: 0, tip: 'Slowly fills with water to drink.' },
+  { id: 'b_bed', name: 'Bed', place: 'bed', cost: { pelt: 2, silk: 3 }, req: 0, once: true },
 ];
-const MATS = ['wood', 'stone', 'iron', 'crystal', 'coal', 'gold', 'bone', 'obsidian'];
+const MATS = ['wood', 'stone', 'iron', 'crystal', 'coal', 'gold', 'bone', 'obsidian', 'silk', 'pelt'];
+// sleeping in your bed: how long it lasts on screen, and what a night costs you
+const SLEEP = { dur: 5, hunger: 30, thirst: 35, need: 30, fast: 5 };
 
 // ---------- loot ----------
 // [item, weight, count or [min,max]]
@@ -131,7 +137,7 @@ const LOOT_GROUND = [
 const LOOT_CRATE = [
   ['flask', 16, 1], ['beans', 12, 1], ['jerky', 10, 1], ['bandage', 10, 1], ['medkit', 4, 1],
   ['energy', 6, 1], ['flare', 10, 1], ['wood', 10, [2, 4]], ['iron', 7, [1, 2]], ['crystal', 2, [1, 1]],
-  ['coal', 6, [1, 3]], ['gold', 3, [1, 2]], ['bone', 4, [2, 3]], ['obsidian', 1, [1, 1]],
+  ['coal', 6, [1, 3]], ['gold', 3, [1, 2]], ['bone', 4, [2, 3]], ['obsidian', 1, [1, 1]], ['silk', 2, [1, 1]], ['pelt', 1, [1, 1]],
 ];
 function rollLoot(table, rnd = Math.random) {
   let tot = 0;
@@ -151,5 +157,5 @@ function rollLoot(table, rnd = Math.random) {
 const WRITINGS = [
   'IT HEARS YOU RUN', "DON'T STOP MOVING", 'WALLS ONLY SLOW IT', 'IT HATES THE LIGHT', 'WE DUG TOO DEEP',
   'NO WAY OUT', 'IT LEARNS', 'BEHIND YOU', 'KEEP BUILDING', 'THE WATER IS SAFE TO DRINK', 'DAY 9. STILL HERE',
-  'TURN BACK', 'THROW FIRE TO FOOL IT', 'BONES KEEP IT AWAY', 'IT FEARS THE BIG FIRES', 'RING THE BELL', 'IT CAME THROUGH THE WALL', 'HE WAS RIGHT THERE', 'DIG',
+  'TURN BACK', 'THROW FIRE TO FOOL IT', 'BONES KEEP IT AWAY', 'IT FEARS THE BIG FIRES', 'RING THE BELL', 'IT CAME THROUGH THE WALL', 'HE WAS RIGHT THERE', 'DIG', 'NEVER SLEEP IN THE OPEN', 'IT COMES WHILE YOU SLEEP', 'SILK IN THE WEBS',
 ];
