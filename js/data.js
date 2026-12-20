@@ -169,8 +169,10 @@ const SHOP_STOCK = [
   ['flask', 2, 1, 1], ['beans', 2, 1, 1], ['jerky', 2, 1, 0.6], ['bandage', 2, 1, 0.7], ['medkit', 1, 2, 0.6], ['energy', 1, 1, 0.5],
   ['flare', 2, 1, 0.7], ['iron', 3, 1, 0.6], ['coal', 3, 1, 0.4], ['crystal', 2, 2, 0.4], ['obsidian', 2, 3, 0.35], ['silk', 1, 2, 0.6], ['pelt', 1, 2, 0.6],
 ];
-// what the cave man will buy: [item, how many, gold you get]
-const SHOP_BUY = [['bone', 4, 1], ['crystal', 2, 1], ['coal', 5, 1]];
+// what the cave man may want: [item, how many, gold you get]; he asks for 3 of these at a time
+const SHOP_BUY = [['bone', 4, 1], ['crystal', 2, 1], ['coal', 5, 1], ['iron', 4, 1], ['stone', 12, 1], ['wood', 10, 1], ['obsidian', 2, 1]];
+// every 2 minutes of play he lays out new things to sell and wants different things
+const SHOP_EVERY = 120;
 const KEEPER_LINES = [
   'Gold. I trade for gold.', 'They all come to my fire. None of them ever leave.', 'It will not come in here. But do not stay long.',
   'Bones? Bring me bones.', 'I found these on the ones who did not make it.', 'The fire eats the air. Go, before it eats you.',

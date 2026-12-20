@@ -497,8 +497,10 @@ const SHOP_STOCK = [
   ['flask', 2, 1, 1], ['beans', 2, 1, 1], ['jerky', 2, 1, 0.6], ['bandage', 2, 1, 0.7], ['medkit', 1, 2, 0.6], ['energy', 1, 1, 0.5],
   ['flare', 2, 1, 0.7], ['iron', 3, 1, 0.6], ['coal', 3, 1, 0.4], ['crystal', 2, 2, 0.4], ['obsidian', 2, 3, 0.35], ['silk', 1, 2, 0.6], ['pelt', 1, 2, 0.6],
 ];
-// what the cave man will buy: [item, how many, gold you get]
-const SHOP_BUY = [['bone', 4, 1], ['crystal', 2, 1], ['coal', 5, 1]];
+// what the cave man may want: [item, how many, gold you get]; he asks for 3 of these at a time
+const SHOP_BUY = [['bone', 4, 1], ['crystal', 2, 1], ['coal', 5, 1], ['iron', 4, 1], ['stone', 12, 1], ['wood', 10, 1], ['obsidian', 2, 1]];
+// every 2 minutes of play he lays out new things to sell and wants different things
+const SHOP_EVERY = 120;
 const KEEPER_LINES = [
   'Gold. I trade for gold.', 'They all come to my fire. None of them ever leave.', 'It will not come in here. But do not stay long.',
   'Bones? Bring me bones.', 'I found these on the ones who did not make it.', 'The fire eats the air. Go, before it eats you.',
@@ -4036,9 +4038,10 @@ const UI = {
     document.getElementById('shopList').innerHTML = c.stock.length ? c.stock.map((s, k) => {
       const it = ITEMS[s.id], have = s.unique && p.owns(s.id);
       return row(`data-buy="${k}"`, s.id, `${it.name}${s.n > 1 ? ' ×' + s.n : ''}`, s.unique ? (have ? 'you have one' : it.desc) : it.desc || '', goldTag(s.price), !have && p.count('gold') >= s.price);
-    }).join('') : '<p class="dim">Nothing left today. Come back after you sleep.</p>';
-    document.getElementById('shopSell').innerHTML = SHOP_BUY.map(([id, n, g], k) =>
-      row(`data-sell="${k}"`, id, `${n} ${ITEMS[id].name.toLowerCase()}`, `you have ${p.count(id)}`, '+' + goldTag(g), p.count(id) >= n)).join('');
+    }).join('') : '<p class="dim">Nothing left. He will find more soon.</p>';
+    document.getElementById('shopSell').innerHTML = (c.buys || []).map(([id, n, g, deal], k) =>
+      row(`data-sell="${k}"`, id, `${n} ${ITEMS[id].name.toLowerCase()}`, `you have ${p.count(id)}${deal ? ' · good price' : ''}`, '+' + goldTag(g), p.count(id) >= n)).join('');
+    this.shopNext = '';
   },
 
   // ---------- difficulty picker on the menu ----------
@@ -4132,6 +4135,11 @@ const UI = {
 
     if (this.dirty) { this.dirty = false; this.refresh(); }
     if (this.shopOpen && this.shopDirty) this.renderShop();
+    // the countdown to his next trades
+    if (this.shopOpen && G.camp && G.camp.nextStock != null) {
+      const s = Math.max(0, Math.ceil(G.camp.nextStock - G.time)), t = `New trades in ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+      if (t !== this.shopNext) { this.shopNext = t; document.getElementById('shopNext').textContent = t; }
+    }
     if (this.showMap) this.drawMap();
   },
 
@@ -4817,10 +4825,14 @@ G.inCamp = (x, y, margin = 0) => { const c = G.camp; return !!c && dist(x, y, c.
 G.campEdge = (x, y) => { const c = G.camp, a = Math.atan2(y - c.y, x - c.x); return { x: c.x + Math.cos(a) * (c.r + 2.2 * TILE), y: c.y + Math.sin(a) * (c.r + 2.2 * TILE) }; };
 G.nearKeeper = () => { const c = G.camp, p = G.player; return !!c && p.alive && !p.hunter && dist(c.keeper.x, c.keeper.y, p.x, p.y) < 62; };
 G.openShop = () => { if (G.nearKeeper()) UI.openShop(); };
-// what he has on his blanket today: changes every new day
-G.restock = () => {
+// what he has on his blanket: changes every 2 minutes, and when you wake up
+G.restock = (announce) => {
   const c = G.camp;
   if (!c) return;
+  c.nextStock = G.time + SHOP_EVERY;
+  // what he buys: 3 wants, now and then at a better price
+  c.buys = SHOP_BUY.slice().sort(() => Math.random() - 0.5).slice(0, 3).map(([id, n, gold]) => (Math.random() < 0.25 ? [id, n, gold + 1, true] : [id, n, gold]));
+  if (announce && G.state === 'play' && (UI.shopOpen || G.player.inCamp)) { G.toast('The cave man lays out new things to trade.', 'gold'); Sound.coin(); }
   c.stock = [];
   for (let k = 0; k < 2; k++) {
     const u = G.rollUnique();
@@ -4845,7 +4857,9 @@ G.buy = (k) => {
   UI.shopDirty = true; UI.dirty = true;
 };
 G.sell = (k) => {
-  const [id, n, gold] = SHOP_BUY[k], p = G.player;
+  const c = G.camp, b = c && c.buys && c.buys[k], p = G.player;
+  if (!b) return;
+  const [id, n, gold] = b;
   if (p.count(id) < n) { G.toast(`He wants ${n} ${ITEMS[id].name.toLowerCase()}`, 'warn'); Sound.deny(); return; }
   p.inv[id] -= n; p.give('gold', gold);
   Sound.coin();
@@ -5345,6 +5359,11 @@ function update(dt) {
   }
   // the cave man turns to watch you, and talks when you come close
   const cm = G.camp;
+  // new trades every 2 minutes
+  if (cm && playing && !G.sleep) {
+    if (cm.nextStock == null || cm.nextStock - G.time > SHOP_EVERY) cm.nextStock = G.time + SHOP_EVERY;
+    if (G.time >= cm.nextStock) G.restock(true);
+  }
   if (cm && playing) {
     const k = cm.keeper, d = dist(k.x, k.y, p.x, p.y);
     if (d < 7 * TILE) k.face += angDiff(k.face, Math.atan2(p.y - k.y, p.x - k.x)) * Math.min(1, dt * 3);

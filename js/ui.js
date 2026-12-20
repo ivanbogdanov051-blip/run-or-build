@@ -148,9 +148,10 @@ const UI = {
     document.getElementById('shopList').innerHTML = c.stock.length ? c.stock.map((s, k) => {
       const it = ITEMS[s.id], have = s.unique && p.owns(s.id);
       return row(`data-buy="${k}"`, s.id, `${it.name}${s.n > 1 ? ' ×' + s.n : ''}`, s.unique ? (have ? 'you have one' : it.desc) : it.desc || '', goldTag(s.price), !have && p.count('gold') >= s.price);
-    }).join('') : '<p class="dim">Nothing left today. Come back after you sleep.</p>';
-    document.getElementById('shopSell').innerHTML = SHOP_BUY.map(([id, n, g], k) =>
-      row(`data-sell="${k}"`, id, `${n} ${ITEMS[id].name.toLowerCase()}`, `you have ${p.count(id)}`, '+' + goldTag(g), p.count(id) >= n)).join('');
+    }).join('') : '<p class="dim">Nothing left. He will find more soon.</p>';
+    document.getElementById('shopSell').innerHTML = (c.buys || []).map(([id, n, g, deal], k) =>
+      row(`data-sell="${k}"`, id, `${n} ${ITEMS[id].name.toLowerCase()}`, `you have ${p.count(id)}${deal ? ' · good price' : ''}`, '+' + goldTag(g), p.count(id) >= n)).join('');
+    this.shopNext = '';
   },
 
   // ---------- difficulty picker on the menu ----------
@@ -244,6 +245,11 @@ const UI = {
 
     if (this.dirty) { this.dirty = false; this.refresh(); }
     if (this.shopOpen && this.shopDirty) this.renderShop();
+    // the countdown to his next trades
+    if (this.shopOpen && G.camp && G.camp.nextStock != null) {
+      const s = Math.max(0, Math.ceil(G.camp.nextStock - G.time)), t = `New trades in ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+      if (t !== this.shopNext) { this.shopNext = t; document.getElementById('shopNext').textContent = t; }
+    }
     if (this.showMap) this.drawMap();
   },
 

@@ -141,10 +141,14 @@ G.inCamp = (x, y, margin = 0) => { const c = G.camp; return !!c && dist(x, y, c.
 G.campEdge = (x, y) => { const c = G.camp, a = Math.atan2(y - c.y, x - c.x); return { x: c.x + Math.cos(a) * (c.r + 2.2 * TILE), y: c.y + Math.sin(a) * (c.r + 2.2 * TILE) }; };
 G.nearKeeper = () => { const c = G.camp, p = G.player; return !!c && p.alive && !p.hunter && dist(c.keeper.x, c.keeper.y, p.x, p.y) < 62; };
 G.openShop = () => { if (G.nearKeeper()) UI.openShop(); };
-// what he has on his blanket today: changes every new day
-G.restock = () => {
+// what he has on his blanket: changes every 2 minutes, and when you wake up
+G.restock = (announce) => {
   const c = G.camp;
   if (!c) return;
+  c.nextStock = G.time + SHOP_EVERY;
+  // what he buys: 3 wants, now and then at a better price
+  c.buys = SHOP_BUY.slice().sort(() => Math.random() - 0.5).slice(0, 3).map(([id, n, gold]) => (Math.random() < 0.25 ? [id, n, gold + 1, true] : [id, n, gold]));
+  if (announce && G.state === 'play' && (UI.shopOpen || G.player.inCamp)) { G.toast('The cave man lays out new things to trade.', 'gold'); Sound.coin(); }
   c.stock = [];
   for (let k = 0; k < 2; k++) {
     const u = G.rollUnique();
@@ -169,7 +173,9 @@ G.buy = (k) => {
   UI.shopDirty = true; UI.dirty = true;
 };
 G.sell = (k) => {
-  const [id, n, gold] = SHOP_BUY[k], p = G.player;
+  const c = G.camp, b = c && c.buys && c.buys[k], p = G.player;
+  if (!b) return;
+  const [id, n, gold] = b;
   if (p.count(id) < n) { G.toast(`He wants ${n} ${ITEMS[id].name.toLowerCase()}`, 'warn'); Sound.deny(); return; }
   p.inv[id] -= n; p.give('gold', gold);
   Sound.coin();
@@ -669,6 +675,11 @@ function update(dt) {
   }
   // the cave man turns to watch you, and talks when you come close
   const cm = G.camp;
+  // new trades every 2 minutes
+  if (cm && playing && !G.sleep) {
+    if (cm.nextStock == null || cm.nextStock - G.time > SHOP_EVERY) cm.nextStock = G.time + SHOP_EVERY;
+    if (G.time >= cm.nextStock) G.restock(true);
+  }
   if (cm && playing) {
     const k = cm.keeper, d = dist(k.x, k.y, p.x, p.y);
     if (d < 7 * TILE) k.face += angDiff(k.face, Math.atan2(p.y - k.y, p.x - k.x)) * Math.min(1, dt * 3);
