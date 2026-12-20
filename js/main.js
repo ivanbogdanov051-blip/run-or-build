@@ -1292,10 +1292,14 @@ function render() {
   if (G.player.alive) G.player.draw(ctx);
   for (const f of Net.friendList()) if (f.inGame && f.player.alive) f.player.draw(ctx);
 
-  // party mode and the night sight buff: no darkness at all; as the monster you see dimly in the dark
+  // party mode and reverse (the monster sees everything): no darkness at all
   const lights = buildLights(view, cam);
   if (G.mode.bright || G.mode.reverse) markView(view);
-  if (!G.mode.bright && !(G.buffs.sight > 0)) lighting.render(ctx, W, H, cam, lights, G.mode.reverse ? 'rgba(16,3,3,0.58)' : 'rgb(3,3,6)');
+  if (G.mode.reverse) {
+    // monster vision: everything in sight, washed faintly red
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.fillStyle = 'rgba(90,10,6,0.16)'; ctx.fillRect(0, 0, W, H);
+  } else if (!G.mode.bright) lighting.render(ctx, W, H, cam, lights, 'rgb(3,3,6)');
 
   ctx.setTransform(z, 0, 0, z, W / 2 - cam.x * z, H / 2 - cam.y * z);
   drawEmissive(view);

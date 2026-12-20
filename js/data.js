@@ -149,7 +149,7 @@ const MODES = {
   party:   { name: 'Party', monsters: 1, max: 4, head: MONSTER_WAKE, drain: 1, mSpeed: 3, mBreak: 3, pSpeed: 3, pBreak: 3, bright: true,
     desc: 'No darkness. You and the monster move three times as fast and break things three times as fast.' },
   reverse: { name: 'Reverse', reverse: true, monsters: 0, max: 0, head: 0, drain: 0,
-    desc: 'You are the monster. Hunt down the survivor before time runs out: follow it on your map, smash its walls, and get buffs as you hunt.' },
+    desc: 'You are the monster and see everything. Hunt down the survivor before time runs out: follow it on your map, smash its walls, and get buffs as you hunt.' },
 };
 const MODE_ORDER = ['easy', 'medium', 'hard', 'extra', 'party', 'reverse'];
 // reverse mode: how long you have, and the buffs you get instead of more monsters
@@ -158,7 +158,6 @@ const BUFFS = {
   frenzy:  { name: 'Frenzy', dur: 15, desc: 'you run 40% faster' },
   breaker: { name: 'Wall-breaker', dur: 20, desc: 'you smash walls three times as fast' },
   tireless: { name: 'Tireless', dur: 15, desc: 'you never run out of breath' },
-  sight:   { name: 'Night sight', dur: 20, desc: 'the dark lifts' },
   scent:   { name: 'Scent', dur: 20, desc: 'an arrow at your feet points to it' },
 };
 
