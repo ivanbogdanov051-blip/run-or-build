@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Run or Build</title>
+<meta name="theme-color" content="#000000">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="loader">
+  <canvas id="loadIcon" width="300" height="300"></canvas>
+  <div class="ltitle">Run or Build</div>
+  <div class="ltrack"><div id="loadFill"></div></div>
+  <div class="lrow"><span id="loadText">Lighting the lamp...</span><span id="loadPct">0%</span></div>
+</div>
+<canvas id="game"></canvas>
+
+<div id="hud" class="hidden">
+  <div id="topLeft">
+    <div class="bar" id="barHp"><svg viewBox="0 0 24 24"><path d="M12 21s-7.5-4.6-9.6-9.3C.9 8.2 3 4.5 6.6 4.5c2.1 0 3.6 1.2 5.4 3.2 1.8-2 3.3-3.2 5.4-3.2 3.6 0 5.7 3.7 4.2 7.2C19.5 16.4 12 21 12 21z"/></svg><div class="track"><div class="fill"></div></div></div>
+    <div class="bar" id="barFood"><svg viewBox="0 0 24 24"><path d="M15.5 3c3 0 5.5 2.5 5.5 5.5 0 3.6-3.4 6.5-7 6.5-.9 0-1.6.2-2.2.8l-3.1 3.1a2.4 2.4 0 1 1-3.4-3.4l3.1-3.1c.6-.6.8-1.3.8-2.2C9.2 6.4 12 3 15.5 3z"/></svg><div class="track"><div class="fill"></div></div></div>
+    <div class="bar" id="barWater"><svg viewBox="0 0 24 24"><path d="M12 2.5S5 10.4 5 15a7 7 0 0 0 14 0c0-4.6-7-12.5-7-12.5z"/></svg><div class="track"><div class="fill"></div></div></div>
+    <div class="bar thin" id="barStam"><svg viewBox="0 0 24 24"><path d="M13.5 2 4 14h6.5L9 22l11-13h-7z"/></svg><div class="track"><div class="fill"></div></div></div>
+    <div id="gear"></div>
+  </div>
+  <div id="clock">00:00</div>
+  <div id="toasts"></div>
+  <div id="tut" class="hidden" aria-live="polite"></div>
+  <div id="topRight">
+    <canvas id="minimap" width="132" height="132"></canvas>
+    <div class="miniBtns">
+      <button id="btnMap" class="mini" aria-label="Toggle map">Map</button>
+      <button id="btnPause" class="mini" aria-label="Pause">II</button>
+    </div>
+  </div>
+  <div id="consum"></div>
+  <div id="hotbar"></div>
+  <div id="keyHint">WASD move · Shift run · Space / left click build · F / right click mine &amp; use · Tab, Q E, 1-9 0 - = B V pick build · Z X switch tools · R eat · T drink · H heal · G flare</div>
+  <div id="touch">
+    <div id="joy"><div id="joyKnob"></div></div>
+    <div id="btns">
+      <button class="tbtn" id="tSprint">RUN</button>
+      <button class="tbtn big" id="tUse">MINE</button>
+      <button class="tbtn big" id="tBuild">BUILD</button>
+    </div>
+  </div>
+</div>
+
+<div id="menu" class="overlay">
+  <div class="panel">
+    <h1>Run or Build</h1>
+    <p class="sub">Something lives down here. It woke up when you lit your lamp.</p>
+    <div id="modes" role="radiogroup" aria-label="Difficulty"></div>
+    <p id="modeDesc" aria-live="polite"></p>
+    <button id="btnStart" class="primary">Enter the caves</button>
+    <button id="btnTut">How to play</button>
+    <div class="help">
+      <div><h3>On PC</h3>
+        <p><b>WASD / arrows</b> move · <b>Shift</b> run<br>
+        <b>Space</b> or <b>left click</b> build · <b>F</b> or <b>right click</b> mine, open, drink, sleep<br>
+        <b>Tab</b> or click the build button to see every build · <b>Q / E / 1-9, 0, -, =, B, V / wheel</b> choose one<br>
+        <b>Z / X</b> switch hammer / pickaxe · <b>R</b> eat · <b>T</b> drink · <b>H</b> heal · <b>G</b> throw flare · <b>M</b> map · <b>Esc</b> pause</p></div>
+      <div><h3>On mobile</h3>
+        <p>Drag anywhere on the left half for the joystick. Hold <b>RUN</b> to sprint, hold <b>MINE</b> to dig, open crates and drink, tap <b>BUILD</b> to place it in front of you, or just tap a spot near you to build there. Tap the build button at the bottom to open every build, then tap one to choose it. Tap items to use them, tap your hammer or pickaxe to switch, tap your bed to sleep and tap the cave man to trade.</p></div>
+    </div>
+    <p class="tips">The monster can't dig through the cave rock, but it smashes through anything you build: walls only slow it down. Torches and braziers make it sluggish, flares pull it away, bone wards throw it back and bells warn you it is near. Doors let you through but not it. Dig coal, gold and obsidian, and find better hammers, pickaxes and relics deeper in the caves. Rare cave silk and old pelts make a bed: sleep in it to heal and start a new day (it loses your trail while you sleep), but you wake up hungry and thirsty, and never sleep while it hunts you. A wrench fixes your walls, and a good one makes them stronger. The cave man's firelit camp is safe and he sells what others lost for gold, but his fire dries you out fast.</p>
+    <p id="best"></p>
+  </div>
+</div>
+
+<div id="pause" class="overlay hidden">
+  <div class="panel small">
+    <h2>Paused</h2>
+    <button id="btnResume" class="primary">Resume</button>
+    <button id="btnRestart">New cave</button>
+    <button id="btnPauseLeave" class="hidden">Leave game</button>
+  </div>
+</div>
+
+<div id="over" class="overlay hidden">
+  <div class="panel small">
+    <h2 id="overTitle">It caught you</h2>
+    <p id="overTime" class="big"></p>
+    <p id="overStats"></p>
+    <button id="btnAgain" class="primary">Try again</button>
+    <button id="btnLeave" class="hidden">Leave game</button>
+  </div>
+</div>
+
+<div id="shop" class="overlay hidden">
+  <div class="panel small shopPanel">
+    <h2>The cave man</h2>
+    <p id="shopSay" class="say"></p>
+    <p class="purse">You have <img id="shopGoldIc" alt=""> <b id="shopGold">0</b> gold</p>
+    <h3 class="shopH">Lost things for sale</h3>
+    <div class="shopList" id="shopList"></div>
+    <h3 class="shopH">He buys</h3>
+    <div class="shopList" id="shopSell"></div>
+    <p class="dim">Your hunger and thirst keep dropping fast while you trade.</p>
+    <button id="shopClose">Leave</button>
+  </div>
+</div>
+
+<div id="warn" class="overlay">
+  <div class="panel small">
+    <h2>Warning</h2>
+    <p class="warnBig">This is a horror game.</p>
+    <p>It has darkness, a monster that hunts you, sudden loud screams, flickering lights, flashing red and a shaking, glitching screen.</p>
+    <p class="dim">Best played with sound on.</p>
+    <button id="btnWarn" class="primary" data-iu-start>I understand</button>
+  </div>
+</div>
+
+<script src="game.js"></script>
+</body>
+</html>

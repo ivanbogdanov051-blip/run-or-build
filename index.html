@@ -17,8 +17,8 @@
   <div class="lrow"><span id="loadText">Lighting the lamp...</span><span id="loadPct">0%</span></div>
 </div>
 <script>
-  // 11 game scripts + 4 steps of start-up work
-  Loader.start(15);
+  // 12 game scripts + 4 steps of start-up work
+  Loader.start(16);
   document.addEventListener('load', (e) => { if (e.target.tagName === 'SCRIPT') Loader.step('Lighting the lamp...'); }, true);
 </script>
 <canvas id="game"></canvas>
@@ -141,11 +141,12 @@
     <p class="warnBig">This is a horror game.</p>
     <p>It has darkness, a monster that hunts you, sudden loud screams, flickering lights, flashing red and a shaking, glitching screen.</p>
     <p class="dim">Best played with sound on.</p>
-    <button id="btnWarn" class="primary">I understand</button>
+    <button id="btnWarn" class="primary" data-iu-start>I understand</button>
   </div>
 </div>
 
 <script src="js/util.js"></script>
+<script src="js/save.js"></script>
 <script src="js/data.js"></script>
 <script src="js/audio.js"></script>
 <script src="js/textures.js"></script>

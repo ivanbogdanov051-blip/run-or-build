@@ -133,6 +133,7 @@ const Sound = (() => {
   return {
     init,
     get ready() { return !!ac; },
+    get state() { return ac ? ac.state : 'off'; },
     setTension(v) { if (ac && tenseGain) tenseGain.gain.setTargetAtTime(v * 0.9, ac.currentTime, 0.4); },
     setMuffled(on) { if (ac && master) master.gain.setTargetAtTime(on ? 0.15 : 0.85, ac.currentTime, 0.2); },
 

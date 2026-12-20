@@ -161,8 +161,7 @@ const UI = {
       for (const b of box.children) { const on = b.dataset.mode === G.modeId; b.classList.toggle('on', on); b.setAttribute('aria-checked', String(on)); }
       desc.textContent = G.mode.desc;
       start.textContent = G.mode.reverse ? 'Start the hunt' : 'Enter the caves';
-      let b = 0;
-      try { b = +localStorage.getItem(G.bestKey()) || 0; } catch (_) {}
+      const b = Save.best(G.modeId);
       best.textContent = b ? (G.mode.reverse ? `Fastest catch: ${fmtTime(b)}` : `Your best on ${G.mode.name.toLowerCase()}: ${fmtTime(b)}`) : '';
     };
     box.addEventListener('click', (e) => {
@@ -448,7 +447,7 @@ const Tut = {
   end() {
     this.on = false;
     this.el.classList.add('hidden');
-    try { localStorage.setItem('rob_tut_done', '1'); } catch (_) {}
+    Save.setTutDone();
     // the monster wakes up a little after you are done
     for (const m of G.monsters) if (m.state === 'dormant') m.wakeAt = G.time + Math.max(G.mode.head, 4);
   },

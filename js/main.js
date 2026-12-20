@@ -15,11 +15,12 @@ const G = {
   modeId: 'medium', mode: MODES.medium, buffs: {}, camp: null, campMask: null,
 };
 // the difficulty you last played
-try { const m = localStorage.getItem('rob_mode'); if (MODES[m]) { G.modeId = m; G.mode = MODES[m]; } } catch (_) {}
+G.loadMode = () => { const m = Save.data.mode; if (MODES[m]) { G.modeId = m; G.mode = MODES[m]; } };
+G.loadMode();
 G.setMode = (id) => {
   if (!MODES[id]) return;
   G.modeId = id; G.mode = MODES[id];
-  try { localStorage.setItem('rob_mode', id); } catch (_) {}
+  Save.setMode(id);
 };
 
 // ---------- setup ----------
@@ -180,9 +181,9 @@ G.huntEnd = (win) => {
   if (G.state !== 'play') return;
   G.state = 'dead';
   Sound.setTension(0);
-  const p = G.player, key = 'rob_best_reverse';
-  let best = 0;
-  try { best = +localStorage.getItem(key) || 0; if (win && (!best || G.time < best)) localStorage.setItem(key, String(G.time)); } catch (_) {}
+  const p = G.player;
+  const best = Save.best('reverse');
+  if (win && (!best || G.time < best)) Save.setBest('reverse', G.time);
   if (win) { Sound.shriek(0.6, 0); G.shake = 12; }
   setTimeout(() => {
     document.getElementById('overTitle').textContent = win ? 'You caught it' : 'It got away';
@@ -304,7 +305,7 @@ function populate(gen) {
       addDecal(kind, o.x * TILE + 16 + rr(-8, 8), o.y * TILE + 16 + rr(-8, 8), size * rr(0.8, 1.2), rng() * TAU, rr(0.6, 1));
     }
   };
-  dec('pebbles', n(260), 26); dec('bones', n(40), 26, 8); dec('puddle', n(40), 30); dec('claw', n(30), 28, 12); dec('blood', n(18), 26, 15); dec('skull', n(10), 16, 10);
+  dec('pebbles', n(260), 26); dec('bones', n(40), 26, 8); dec('puddle', n(40), 30); dec('claw', n(30), 28, 12); dec('stain', n(18), 26, 15); dec('skull', n(10), 16, 10);
   for (let k = 0; k < n(10); k++) {
     const o = randOpen(10);
     addDecal('skeleton', o.x * TILE + 16, o.y * TILE + 16, 30, rng() * TAU, 1);
@@ -538,10 +539,9 @@ G.gameOver = () => {
   G.state = 'dead';
   Sound.setTension(0);
   const p = G.player;
-  let best = 0;
-  const key = G.bestKey();
-  try { best = +localStorage.getItem(key) || 0; if (G.time > best) localStorage.setItem(key, String(G.time)); } catch (_) {}
-  const title = { monster: 'It caught you', starved: 'You starved in the dark', thirst: 'You died of thirst', camp: 'You withered by the fire', bite: 'The dark ate you alive' }[p.cause] || 'You died';
+  const best = Save.best(G.modeId);
+  if (G.time > best) Save.setBest(G.modeId, G.time);
+  const title = { monster: 'It caught you', starved: 'You starved in the dark', thirst: 'You died of thirst', camp: 'You withered by the fire', bite: 'The dark got you' }[p.cause] || 'You died';
   setTimeout(() => {
     document.getElementById('overTitle').textContent = title;
     document.getElementById('overTime').textContent = `You survived ${fmtTime(G.time)} · Day ${G.day}`;
@@ -552,8 +552,6 @@ G.gameOver = () => {
     G.showOver();
   }, 1600);
 };
-// medium keeps the key the game has always used
-G.bestKey = (id = G.modeId) => (id === 'medium' ? 'rob_best' : 'rob_best_' + id);
 G.showOver = () => {
   const again = document.getElementById('btnAgain');
   const friendAlive = Net.role && Net.friendList().some((f) => f.inGame && f.player.alive);
@@ -1378,8 +1376,7 @@ function startGame(fresh) {
   MP.refresh();
   Net.send(); // a new cave reaches the others at once
   // the tutorial: on your very first game, or when asked for from the menu
-  let seen = false;
-  try { seen = !!localStorage.getItem('rob_tut_done'); } catch (_) {}
+  const seen = Save.tutDone();
   if (!G.mode.reverse && !Net.role && (G.wantTut || !seen)) Tut.start(); else { Tut.on = false; Tut.el.classList.add('hidden'); }
   G.wantTut = false;
 }
@@ -1387,6 +1384,9 @@ function startGame(fresh) {
 // the loading screen: each step is real work, and the bar moves when it is done
 const LoadUI = typeof Loader !== 'undefined' ? Loader : { step() {}, paint: () => Promise.resolve(), finish() {} };
 async function boot() {
+  await Promise.race([Save.ready, new Promise((r) => setTimeout(r, 3000))]);
+  G.loadMode();
+  G.loaded = false;
   LoadUI.step('Carving the rock...'); await LoadUI.paint();
   buildTextures();
   // a wider copy of the caustics so any 64px window can be sampled without wrapping
@@ -1416,14 +1416,12 @@ async function boot() {
     if (mode === 'watch') { G.spectate = true; document.getElementById('over').classList.add('hidden'); }
     else if (mode !== 'wait') startGame(true);
   });
-  document.getElementById('btnWarn').addEventListener('click', () => {
-    document.getElementById('warn').classList.add('hidden');
-  });
   MP.init();
-  if (!MULTIPLAYER) document.getElementById('btnFriend').classList.add('hidden');
+  if (!MULTIPLAYER && document.getElementById('btnFriend')) document.getElementById('btnFriend').classList.add('hidden');
   requestAnimationFrame(frame);
   await LoadUI.paint(); // one frame of the cave behind the menu, then the loading screen fades away
   LoadUI.finish();
+  G.loaded = true;
   setupApp();
 }
 
@@ -1449,4 +1447,31 @@ async function setupApp() {
   };
   try { offer(await desktop.install.state()); } catch (_) {}
 }
+// the warning screen can be dismissed while the cave is still loading
+document.getElementById('btnWarn').addEventListener('click', () => {
+  document.getElementById('warn').classList.add('hidden');
+});
 G.booted = boot();
+
+// ---------- checks for IU Arena ----------
+// Arena calls these to see that the game reacts to input and keeps its progress.
+// They only read the game's state or call its own save.
+globalThis.IUArenaTest = {
+  // which screen is showing: warn, loading, menu, play, pause or dead
+  state() {
+    if (!document.getElementById('warn').classList.contains('hidden')) return 'warn';
+    if (!G.loaded) return 'loading';
+    return G.state;
+  },
+  // save the progress now, through IUArena.storage in Arena
+  async save() {
+    await G.booted;
+    await Save.commit();
+    return Save.summary();
+  },
+  // the progress the game is using: difficulty, tutorial done, best times
+  async progress() {
+    await G.booted;
+    return Save.summary();
+  },
+};

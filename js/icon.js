@@ -101,11 +101,11 @@ const Loader = {
     this.pct = document.getElementById('loadPct');
     this.total = total;
     // the tab gets the icon too
-    try {
+    /*arena-strip*/try {
       const link = document.createElement('link');
       link.rel = 'icon'; link.href = iconPNG(64);
       document.head.appendChild(link);
-    } catch (_) {}
+    } catch (_) {}/*/arena-strip*/
     const cv = document.getElementById('loadIcon');
     const anim = () => {
       const t = (performance.now() - this.t0) / 1000;

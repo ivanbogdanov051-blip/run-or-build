@@ -112,7 +112,7 @@ class Player {
       this.thirst = Math.max(0, this.thirst - CAMP.thirst * dt);
       if (this.hunger <= 0 || this.thirst <= 0) this.hp -= CAMP.hurt * dt;
     }
-    if (camp !== this.inCamp) {
+    if (camp !== !!this.inCamp) {
       this.inCamp = camp;
       if (camp && G.time - (this.campMsgT || -99) > 20) {
         this.campMsgT = G.time;
@@ -446,13 +446,13 @@ class Player {
     this.kx += Math.cos(a) * 300; this.ky += Math.sin(a) * 300;
     G.flash = 1; G.shake = Math.max(G.shake, 11);
     Sound.hurt();
-    G.fx.burst(16, () => ({ x: this.x, y: this.y, vx: Math.cos(a) * rr(40, 170) + rr(-60, 60), vy: Math.sin(a) * rr(40, 170) + rr(-60, 60), vz: rr(20, 80), g: 260, life: rr(0.4, 0.8), size: rr(1.5, 3), col: '#7a0c0a', drag: 2, decal: Math.random() < 0.4 ? 'blood' : null }));
+    G.fx.burst(16, () => ({ x: this.x, y: this.y, vx: Math.cos(a) * rr(40, 170) + rr(-60, 60), vy: Math.sin(a) * rr(40, 170) + rr(-60, 60), vz: rr(20, 80), g: 260, life: rr(0.4, 0.8), size: rr(1.5, 3), col: '#2e2824', drag: 2, decal: Math.random() < 0.4 ? 'stain' : null }));
     if (this.hp <= 0) this.die(cause);
   }
   die(cause) {
     if (!this.alive) return;
     this.alive = false; this.hp = 0; this.cause = cause;
-    G.addDecal('blood', this.x, this.y, 40, Math.random() * TAU, 1);
+    G.addDecal('stain', this.x, this.y, 40, Math.random() * TAU, 1);
     G.gameOver();
   }
 
@@ -773,7 +773,7 @@ class Monster {
         const v = this.audio();
         Sound.trap(Math.max(0.3, v.vol), v.pan); Sound.growl(Math.max(0.3, v.vol), v.pan);
         G.fx.burst(14, () => ({ x: tr.x, y: tr.y, vx: rr(-140, 140), vy: rr(-140, 140), life: rr(0.2, 0.5), size: 1.3, col: '#ffd27a', glow: true, shape: 'l', drag: 4 }));
-        G.fx.burst(10, () => ({ x: tr.x, y: tr.y, vx: rr(-80, 80), vy: rr(-80, 80), vz: rr(20, 60), g: 260, life: rr(0.5, 0.9), size: rr(1.5, 3), col: '#1a0c08', decal: Math.random() < 0.3 ? 'blood' : null }));
+        G.fx.burst(10, () => ({ x: tr.x, y: tr.y, vx: rr(-80, 80), vy: rr(-80, 80), vz: rr(20, 60), g: 260, life: rr(0.5, 0.9), size: rr(1.5, 3), col: '#1a0c08', decal: Math.random() < 0.3 ? 'stain' : null }));
         if (pd < 18 * TILE) G.toast('The trap bites into it!', '');
       }
     }
@@ -900,10 +900,10 @@ class Monster {
     // arms stretch out toward you when it is close and hunting
     const want = (this.state === 'hunt' && dist(this.x, this.y, p.x, p.y) < 5 * TILE) || this.mouth > 0 ? 1 : 0;
     this.reach = damp(this.reach, want, 6, dt);
-    // blood drips from its claws while it hunts
+    // black ooze drips from its claws while it hunts
     if (this.state === 'hunt' && Math.random() < dt * 5) {
       const P = this.pose(), [hx, hy] = P.hand[Math.random() < 0.5 ? 0 : 1], c = Math.cos(this.face), s = Math.sin(this.face), z = this.size;
-      G.fx.add({ x: this.x + (c * hx - s * hy) * z, y: this.y + (s * hx + c * hy) * z, vx: rr(-8, 8), vy: rr(-8, 8), z: rr(6, 12), vz: 0, g: 240, life: 1.2, size: rr(1.2, 2), col: '#6e0a08', decal: Math.random() < 0.5 ? 'blood' : null });
+      G.fx.add({ x: this.x + (c * hx - s * hy) * z, y: this.y + (s * hx + c * hy) * z, vx: rr(-8, 8), vy: rr(-8, 8), z: rr(6, 12), vz: 0, g: 240, life: 1.2, size: rr(1.2, 2), col: '#15110f', decal: Math.random() < 0.5 ? 'stain' : null });
     }
     // the head jerks now and then
     this.twitchT -= dt;
@@ -979,8 +979,8 @@ class Monster {
     ctx.bezierCurveTo(6, 9, 4.5, 14, 0, 13.5 + heave);
     ctx.bezierCurveTo(-6, 12.5 + heave, -11, 9, -11, 0);
     ctx.fill(); ctx.stroke();
-    // old blood down its back and dark veins under grey skin
-    ctx.fillStyle = 'rgba(70,6,5,0.55)';
+    // dark blotches down its back and dark veins under grey skin
+    ctx.fillStyle = 'rgba(30,26,24,0.5)';
     for (const [sx2, sy2, r2] of [[2, -7, 3.2], [-4, 9, 2.4], [-8, -4, 1.8], [3, 6, 1.5]]) { ctx.beginPath(); ctx.ellipse(sx2, sy2, r2 * 1.3, r2, 0.6, 0, TAU); ctx.fill(); }
     ctx.strokeStyle = 'rgba(30,22,40,0.45)'; ctx.lineWidth = 0.6;
     for (const s2 of [-1, 1]) { ctx.beginPath(); ctx.moveTo(3, s2 * 11); ctx.quadraticCurveTo(-1, s2 * 9, -2, s2 * 12); ctx.quadraticCurveTo(-5, s2 * 10, -9, s2 * 8); ctx.stroke(); }
@@ -1024,7 +1024,7 @@ class Monster {
         ctx.beginPath(); ctx.moveTo(ex0, ey0); ctx.quadraticCurveTo(ex0 + Math.cos(ca) * cl * 0.6, ey0 + Math.sin(ca) * cl * 0.6 + s * 1.2, tx, ty); ctx.stroke();
         ctx.strokeStyle = '#e4dccb'; ctx.lineWidth = 0.8;
         ctx.beginPath(); ctx.moveTo(ex0 + Math.cos(ca) * cl * 0.45, ey0 + Math.sin(ca) * cl * 0.45); ctx.lineTo(ex0 + Math.cos(ca) * cl * 0.8, ey0 + Math.sin(ca) * cl * 0.8); ctx.stroke();
-        ctx.strokeStyle = '#7a0d0a'; ctx.lineWidth = 1;
+        ctx.strokeStyle = '#231d19'; ctx.lineWidth = 1;
         ctx.beginPath(); ctx.moveTo(ex0 + Math.cos(ca) * cl * 0.78, ey0 + Math.sin(ca) * cl * 0.78); ctx.lineTo(tx, ty); ctx.stroke();
       }
     }
@@ -1047,7 +1047,7 @@ class Monster {
     ctx.fillStyle = hg; ctx.beginPath(); ctx.ellipse(1, 0, 6.5, 5.4, 0, 0, TAU); ctx.fill();
     ctx.fillStyle = 'rgba(12,10,9,0.94)';
     ctx.beginPath(); ctx.ellipse(-0.8, 0, 5.4, 5.6, 0, 0, TAU); ctx.fill();
-    ctx.fillStyle = 'rgba(95,8,6,0.85)';
+    ctx.fillStyle = 'rgba(34,28,25,0.85)';
     ctx.beginPath(); ctx.ellipse(6.2, 0.4, 1.4, 2.6, 0, 0, TAU); ctx.fill();
     ctx.beginPath(); ctx.ellipse(5, -1.8, 0.8, 1.2, 0.5, 0, TAU); ctx.fill();
     ctx.fillStyle = '#0a0706';
@@ -1163,7 +1163,7 @@ class Critter {
     this.dead = true;
     const bat = this.kind === 'bat';
     Sound.bash(); (bat ? Sound.squeak : Sound.hiss)(0.6, 0);
-    G.fx.burst(14, () => ({ x: this.x, y: this.y, vx: rr(-90, 90), vy: rr(-90, 90), vz: rr(20, 70), g: 260, life: rr(0.4, 0.9), size: rr(1.2, 2.4), col: bat ? '#3a2a30' : '#2a3a1a', drag: 2, decal: Math.random() < 0.3 ? 'blood' : null }));
+    G.fx.burst(14, () => ({ x: this.x, y: this.y, vx: rr(-90, 90), vy: rr(-90, 90), vz: rr(20, 70), g: 260, life: rr(0.4, 0.9), size: rr(1.2, 2.4), col: bat ? '#3a2a30' : '#2a3a1a', drag: 2, decal: Math.random() < 0.3 ? 'stain' : null }));
     G.floats.add(this.x, this.y - 10, bat ? 'swatted' : 'squashed', '#e8dccb');
     if (!bat && Math.random() < 0.35) G.spawnPickup('silk', 1, this.x, this.y, true);
   }
@@ -1254,8 +1254,8 @@ class Bot {
     this.kx += Math.cos(a) * 380; this.ky += Math.sin(a) * 380;
     this.stam = Math.max(this.stam, 60); this.exhausted = false;
     Sound.hurt(); G.flash = Math.max(G.flash, 0.25);
-    G.fx.burst(18, () => ({ x: this.x, y: this.y, vx: Math.cos(a) * rr(40, 170) + rr(-60, 60), vy: Math.sin(a) * rr(40, 170) + rr(-60, 60), vz: rr(20, 80), g: 260, life: rr(0.4, 0.8), size: rr(1.5, 3), col: '#7a0c0a', drag: 2, decal: Math.random() < 0.4 ? 'blood' : null }));
-    if (this.hp <= 0) { this.hp = 0; this.alive = false; G.addDecal('blood', this.x, this.y, 40, Math.random() * TAU, 1); G.huntEnd(true); }
+    G.fx.burst(18, () => ({ x: this.x, y: this.y, vx: Math.cos(a) * rr(40, 170) + rr(-60, 60), vy: Math.sin(a) * rr(40, 170) + rr(-60, 60), vz: rr(20, 80), g: 260, life: rr(0.4, 0.8), size: rr(1.5, 3), col: '#2e2824', drag: 2, decal: Math.random() < 0.4 ? 'stain' : null }));
+    if (this.hp <= 0) { this.hp = 0; this.alive = false; G.addDecal('stain', this.x, this.y, 40, Math.random() * TAU, 1); G.huntEnd(true); }
     else G.toast(this.hp > 50 ? 'You got it! It is bleeding.' : 'It is badly hurt. Finish it!', 'gold');
   }
   update(dt) {

@@ -120,8 +120,9 @@ body.reverse #keyHint,body.reverse #barFood,body.reverse #barWater,body.reverse 
 .hs .c i.ok{color:#a8c4dc;font-weight:600}
 .hs.sel{border-color:var(--amber);box-shadow:0 0 0 1px var(--amber),0 0 14px rgba(224,160,80,.35);background:rgba(40,26,10,.72)}
 .hs.lock img{opacity:.3;filter:grayscale(1)}
-.hs.lock::after{content:"";position:absolute;left:50%;top:9px;width:20px;height:22px;margin-left:-10px;
-  background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 22'%3E%3Cpath d='M5 10V7a5 5 0 0 1 10 0v3' fill='none' stroke='%23e0675b' stroke-width='2.4'/%3E%3Crect x='2' y='10' width='16' height='11' rx='2' fill='%23e0675b'/%3E%3C/svg%3E") center/contain no-repeat}
+/* a padlock drawn with CSS: the body, and its shackle as a top border */
+.hs.lock::after{content:"";position:absolute;left:50%;top:19px;width:16px;height:11px;margin-left:-8px;border-radius:2px;background:#e0675b;pointer-events:none}
+.hs.lock::before{content:"";position:absolute;left:50%;top:9px;width:10px;height:11px;margin-left:-7.4px;border:2.4px solid #e0675b;border-bottom:0;border-radius:6px 6px 0 0;pointer-events:none;z-index:1}
 
 
 #keyHint{position:absolute;left:50%;bottom:calc(76px + var(--safeB));transform:translateX(-50%);font-size:12px;color:rgba(232,220,203,.45);white-space:nowrap;transition:opacity 2s}
@@ -205,7 +206,7 @@ body.playing canvas#game{cursor:crosshair}
 @media (prefers-reduced-motion:reduce){h1{animation:none}.bar.low .track{animation:none}}
 
 /* ---------- loading screen ---------- */
-#loader{position:fixed;inset:0;z-index:50;display:grid;place-content:center;justify-items:center;gap:14px;padding:20px;
+#loader{position:fixed;inset:0;z-index:50;pointer-events:none;display:grid;place-content:center;justify-items:center;gap:14px;padding:20px;
   background:radial-gradient(circle at 50% 40%,#1c110c 0,#070404 50%,#000 100%);transition:opacity .8s ease}
 #loader.gone{opacity:0;pointer-events:none}
 #loadIcon{width:150px;height:150px;filter:drop-shadow(0 0 34px rgba(170,0,0,.35))}

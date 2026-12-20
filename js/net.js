@@ -240,6 +240,9 @@ const MP = {
   $: (id) => document.getElementById(id),
   init() {
     const $ = this.$;
+    $('btnLeave').addEventListener('click', () => G.leaveGame());
+    $('btnPauseLeave').addEventListener('click', () => G.leaveGame());
+    if (!$('mp')) return; // a build without multiplayer
     $('btnFriend').addEventListener('click', () => this.show());
     $('mpBack').addEventListener('click', () => this.back());
     $('mpHost').addEventListener('click', () => this.host());
@@ -249,8 +252,6 @@ const MP = {
     const inp = $('mpCode');
     inp.addEventListener('input', () => { inp.value = inp.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 5); });
     inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') this.join(); });
-    $('btnLeave').addEventListener('click', () => G.leaveGame());
-    $('btnPauseLeave').addEventListener('click', () => G.leaveGame());
   },
   show() {
     const $ = this.$;

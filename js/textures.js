@@ -441,10 +441,10 @@ function buildDecals() {
     g.fillStyle = gr; g.fill();
     g.strokeStyle = 'rgba(160,200,220,0.18)'; g.lineWidth = 1; g.stroke();
   }, 70 + v));
-  Tex.decal.blood = [0, 1, 2].map((v) => mk((g, r) => {
+  Tex.decal.stain = [0, 1, 2].map((v) => mk((g, r) => {
     for (let i = 0; i < 8; i++) {
       const x = 32 + (r() - 0.5) * 30, y = 32 + (r() - 0.5) * 30, rad = 1 + r() * (i === 0 ? 9 : 4);
-      g.fillStyle = `rgba(${70 + r() * 30},6,6,${0.6 + r() * 0.3})`;
+      g.fillStyle = `rgba(${18 + r() * 10},${15 + r() * 8},${13 + r() * 6},${0.5 + r() * 0.3})`;
       g.beginPath(); g.ellipse(x, y, rad, rad * (0.6 + r() * 0.5), r() * 3, 0, TAU); g.fill();
     }
   }, 80 + v));
