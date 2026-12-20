@@ -239,13 +239,6 @@ const Sound = (() => {
       noise({ dur: 0.55, type: 'highpass', freq: 3200, freqEnd: 900, vol: vol * 0.35, pan, wet: 0.6 });
       tone({ freq: 1950, freqEnd: 820, type: 'sawtooth', lp: 3600, dur: 0.85, vol: vol * 0.07, pan, delay: 0.13, wet: 0.8, attack: 0.05 });
     },
-    // when it gets you
-    scare() {
-      this.screech(1, 0);
-      noise({ dur: 0.8, type: 'bandpass', freq: 1700, Q: 0.6, vol: 0.9, wet: 0.35 });
-      tone({ freq: 72, freqEnd: 26, type: 'sawtooth', lp: 420, dur: 1.3, vol: 0.85, wet: 0.5 });
-      tone({ freq: 2300, freqEnd: 700, type: 'square', lp: 4200, dur: 0.6, vol: 0.06, delay: 0.05, wet: 0.7 });
-    },
     bite(vol, pan) {
       noise({ dur: 0.12, type: 'bandpass', freq: 1200, Q: 1, vol, pan, wet: 0.3 });
       tone({ freq: 140, freqEnd: 60, type: 'sawtooth', lp: 600, dur: 0.2, vol: vol * 0.6, pan });

@@ -9,7 +9,7 @@ const G = {
   world: null, player: null, monsters: [], pickups: [], torches: [], traps: [], flares: [], candles: [], decals: [],
   fx: null, floats: null, ui: UI,
   cam: { x: 0, y: 0, z: 2 }, W: 1, H: 1, dpr: 1,
-  shake: 0, flash: 0, pulse: 0, scare: 0, punch: 0, blackout: 0, phantomT: 40, phantoms: [], deathT: -1, hbT: 0, dripT: 1, rumbleT: 50, whisperT: 90, moteT: 0,
+  shake: 0, flash: 0, pulse: 0, scare: 0, punch: 0, blackout: 0, phantomT: 40, phantoms: [], hbT: 0, dripT: 1, rumbleT: 50, whisperT: 90, moteT: 0,
   nextSpawn: 300, monsterCount: 0, target: null, lights: [], glowTiles: [],
   toast(t, k) { UI.toast(t, k); },
 };
@@ -46,7 +46,7 @@ function newGame(seed) {
   G.player = new Player(gen.spawn.x * TILE + 16, gen.spawn.y * TILE + 16);
   G.monsters = []; G.pickups = []; G.torches = []; G.traps = []; G.flares = []; G.candles = []; G.decals = [];
   G.fx = new Particles(); G.floats = new FloatTexts();
-  G.time = 0; G.shake = 0; G.flash = 0; G.pulse = 0; G.scare = 0; G.punch = 0; G.blackout = 0; G.phantomT = rr(14, 24); G.phantoms = []; G.deathT = -1; G.nextSpawn = 300; G.monsterCount = 0; G.warned = false;
+  G.time = 0; G.shake = 0; G.flash = 0; G.pulse = 0; G.scare = 0; G.punch = 0; G.blackout = 0; G.phantomT = rr(14, 24); G.phantoms = []; G.nextSpawn = 300; G.monsterCount = 0; G.warned = false;
   G.cam.x = G.player.x; G.cam.y = G.player.y;
   populate(gen);
   // the first monster sleeps in a cavern far away, but not so far that it never finds you
@@ -258,13 +258,6 @@ G.gameOver = () => {
   G.state = 'dead';
   Sound.setTension(0);
   const p = G.player;
-  if (p.cause === 'monster') {
-    G.deathT = 0; Sound.scare(); G.scare = 1;
-    // nothing between you and its face
-    const hud = document.getElementById('hud');
-    hud.style.visibility = 'hidden';
-    setTimeout(() => { hud.style.visibility = ''; }, 1400);
-  }
   let best = 0;
   try { best = +localStorage.getItem('rob_best') || 0; if (G.time > best) localStorage.setItem('rob_best', String(G.time)); } catch (_) {}
   const title = { monster: 'It caught you', starved: 'You starved in the dark', thirst: 'You died of thirst' }[p.cause] || 'You died';
@@ -450,7 +443,6 @@ function update(dt) {
   G.pulse = Math.max(0, G.pulse - dt * 2.5);
   G.scare = Math.max(0, G.scare - dt * 1.5);
   G.punch = Math.max(0, G.punch - dt * 3);
-  if (G.deathT >= 0) G.deathT += dt;
   // close to it, your light starts to die: it stutters, then cuts out for moments at a time
   G.near = playing && p.alive ? clamp(1 - nd / (10 * TILE), 0, 1) : 0;
   G.blackout -= dt;
@@ -510,77 +502,6 @@ function tearScreen(k) {
   ctx.globalAlpha = 1;
   ctx.globalCompositeOperation = 'source-over';
   ctx.fillStyle = `rgba(90,0,0,${0.25 * k})`; ctx.fillRect(0, 0, W, H);
-}
-
-// when it gets you: its face, right up against yours
-function drawDeathFace(t) {
-  if (t < 0 || t > 1.4) return;
-  const W = G.W, H = G.H;
-  const k = t < 0.05 ? t / 0.05 : t > 1.05 ? 1 - (t - 1.05) / 0.35 : 1;
-  const u = (Math.min(W, H) / 100) * (1.0 + t * 0.3);
-  const jx = rr(-1, 1) * u * 1.6 * k, jy = rr(-1, 1) * u * 1.6 * k;
-  ctx.save();
-  ctx.globalAlpha = k;
-  ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H);
-  ctx.translate(W / 2 + jx, H / 2 + u * 4 + jy); ctx.scale(u, u); ctx.rotate(Math.sin(t * 23) * 0.03 + 0.08);
-  // hair behind the head
-  ctx.fillStyle = '#060404';
-  ctx.beginPath(); ctx.ellipse(0, -14, 40, 50, 0, 0, TAU); ctx.fill();
-  // a long, starved face with its jaw unhinged far too low
-  const g = ctx.createRadialGradient(-4, -22, 3, 0, -6, 46);
-  g.addColorStop(0, '#d6cdbd'); g.addColorStop(0.45, '#8e867a'); g.addColorStop(1, '#141210');
-  ctx.fillStyle = g;
-  ctx.beginPath();
-  ctx.moveTo(-25, -22);
-  ctx.bezierCurveTo(-25, -48, 25, -48, 25, -22);
-  ctx.bezierCurveTo(26, -8, 21, 2, 18, 10);
-  ctx.bezierCurveTo(17, 24, 14, 40, 6, 47);
-  ctx.quadraticCurveTo(0, 50, -6, 47);
-  ctx.bezierCurveTo(-14, 40, -17, 24, -18, 10);
-  ctx.bezierCurveTo(-21, 2, -26, -8, -25, -22);
-  ctx.fill();
-  // hollow cheeks
-  ctx.fillStyle = 'rgba(20,16,14,0.55)';
-  for (const s of [-1, 1]) { ctx.beginPath(); ctx.ellipse(s * 17, 6, 4.5, 11, s * -0.2, 0, TAU); ctx.fill(); }
-  // the mouth: a black pit, teeth pointing every way
-  ctx.fillStyle = '#120202';
-  ctx.beginPath(); ctx.ellipse(0, 18, 11.5, 24 + Math.sin(t * 30) * 0.8, 0, 0, TAU); ctx.fill();
-  ctx.fillStyle = '#3d0605'; ctx.beginPath(); ctx.ellipse(0, 24, 7, 13, 0, 0, TAU); ctx.fill();
-  ctx.fillStyle = '#ddd3c2';
-  for (let i = 0; i < 9; i++) {
-    const a = Math.PI + 0.25 + (i / 8) * (Math.PI - 0.5), tx = Math.cos(a) * 11, ty = 18 + Math.sin(a) * 23;
-    const ix = Math.cos(a) * 5.5, iy = 18 + Math.sin(a) * 13 + (i % 2) * 2.5;
-    ctx.beginPath(); ctx.moveTo(tx - 1.6, ty); ctx.lineTo(ix, iy); ctx.lineTo(tx + 1.6, ty); ctx.fill();
-    // and the same from the lower jaw, pointing up
-    ctx.beginPath(); ctx.moveTo(tx - 1.4, 36 - ty); ctx.lineTo(ix * 0.9, 36 - iy + 1.5); ctx.lineTo(tx + 1.4, 36 - ty); ctx.fill();
-  }
-  // blood running from the corners of the mouth and down the chin
-  ctx.fillStyle = 'rgba(110,8,6,0.85)';
-  for (const [x, y, w2, h2] of [[-10, 26, 2, 14], [9, 30, 1.6, 12], [-3, 44, 2.2, 8], [4, 45, 1.4, 6]]) { ctx.beginPath(); ctx.ellipse(x, y, w2, h2, 0, 0, TAU); ctx.fill(); }
-  // nose: two slits
-  ctx.fillStyle = '#16100e';
-  for (const s of [-1, 1]) { ctx.beginPath(); ctx.ellipse(s * 2.2, -9, 0.9, 2.4, s * 0.3, 0, TAU); ctx.fill(); }
-  // sunken black eye pits
-  ctx.fillStyle = '#050303';
-  for (const s of [-1, 1]) { ctx.beginPath(); ctx.ellipse(s * 10.5, -22, 7.5, 8.5, s * 0.35, 0, TAU); ctx.fill(); }
-  // wet black hair hanging down over the face
-  ctx.strokeStyle = '#060404'; ctx.lineCap = 'round';
-  for (let i = 0; i < 16; i++) {
-    const x0 = -26 + i * 3.5, len = 30 + ((i * 37) % 23), sway = Math.sin(t * 6 + i) * 1.5;
-    if (Math.abs(x0) < 9) continue;
-    ctx.lineWidth = 1.6 + (i % 3) * 0.8;
-    ctx.beginPath(); ctx.moveTo(x0 * 0.9, -44); ctx.quadraticCurveTo(x0 * 1.1 + sway, -20, x0 * 1.05 + sway * 1.5, -44 + len); ctx.stroke();
-  }
-  // the eyes: tiny red points that burn
-  ctx.globalCompositeOperation = 'lighter';
-  for (const s of [-1, 1]) {
-    const ex = s * 10, ey = -21;
-    const eg = ctx.createRadialGradient(ex, ey, 0, ex, ey, 9);
-    eg.addColorStop(0, `rgba(255,40,20,${0.9 * k})`); eg.addColorStop(1, 'rgba(255,0,0,0)');
-    ctx.fillStyle = eg; ctx.beginPath(); ctx.arc(ex, ey, 9, 0, TAU); ctx.fill();
-    ctx.fillStyle = `rgba(255,180,120,${k})`; ctx.beginPath(); ctx.arc(ex, ey, 1.3, 0, TAU); ctx.fill();
-  }
-  ctx.restore();
 }
 
 // ---------- rendering ----------
@@ -850,7 +771,6 @@ function render() {
   ctx.translate(-ox, -oy); ctx.fillRect(0, 0, W + 160, H + 160);
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.globalAlpha = 1;
-  drawDeathFace(G.deathT);
   if (G.scare > 0.03) tearScreen(G.scare);
 }
 
