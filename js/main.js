@@ -6,12 +6,20 @@ const lighting = new Lighting();
 
 const G = {
   state: 'menu', time: 0, seed: 0,
-  world: null, player: null, monsters: [], pickups: [], torches: [], traps: [], flares: [], candles: [], decals: [], props: [],
+  world: null, player: null, monsters: [], critters: [], bot: null, pickups: [], torches: [], traps: [], flares: [], candles: [], decals: [], props: [],
   fx: null, floats: null, ui: UI,
   cam: { x: 0, y: 0, z: 2 }, W: 1, H: 1, dpr: 1,
   shake: 0, flash: 0, pulse: 0, scare: 0, punch: 0, blackout: 0, phantomT: 40, phantoms: [], hbT: 0, dripT: 1, rumbleT: 50, whisperT: 90, moteT: 0,
   nextSpawn: 300, monsterCount: 0, target: null, lights: [], glowTiles: [],
   toast(t, k) { UI.toast(t, k); },
+  modeId: 'medium', mode: MODES.medium, buffs: {}, camp: null, campMask: null,
+};
+// the difficulty you last played
+try { const m = localStorage.getItem('rob_mode'); if (MODES[m]) { G.modeId = m; G.mode = MODES[m]; } } catch (_) {}
+G.setMode = (id) => {
+  if (!MODES[id]) return;
+  G.modeId = id; G.mode = MODES[id];
+  try { localStorage.setItem('rob_mode', id); } catch (_) {}
 };
 
 // ---------- setup ----------
@@ -21,7 +29,8 @@ function resize() {
   G.H = canvas.height = Math.floor(innerHeight * G.dpr);
   let z = Math.min(G.W, G.H) / (TILE * 11);
   z = Math.max(z, G.W / (TILE * 26));
-  G.cam.z = z;
+  G.baseZ = z;
+  applyZoom();
   lighting.resize(G.W, G.H);
   const mkV = (rgb, a0, a1) => {
     const c = mkCan(G.W, G.H), g = c.getContext('2d');
@@ -35,6 +44,8 @@ function resize() {
   ctx.imageSmoothingEnabled = true;
 }
 
+function applyZoom() { G.cam.z = (G.baseZ || 1) * (G.mode.reverse ? 1 / 3 : 1); }
+
 function newGame(seed) {
   G.seed = seed;
   const gen = generateCave(seed);
@@ -44,15 +55,13 @@ function newGame(seed) {
   G.mapCtx = G.mapCan.getContext('2d');
   w.onChange = (x, y, i) => { if (w.explored[i]) paintMap(x, y); };
   G.player = new Player(gen.spawn.x * TILE + 16, gen.spawn.y * TILE + 16);
-  G.monsters = []; G.pickups = []; G.torches = []; G.traps = []; G.flares = []; G.candles = []; G.decals = []; G.props = [];
+  G.monsters = []; G.critters = []; G.bot = null; G.buffs = {}; G.camp = null; G.campMask = null; G.pickups = []; G.torches = []; G.traps = []; G.flares = []; G.candles = []; G.decals = []; G.props = [];
   G.fx = new Particles(); G.floats = new FloatTexts();
   G.time = 0; G.shake = 0; G.flash = 0; G.pulse = 0; G.scare = 0; G.punch = 0; G.blackout = 0; G.phantomT = rr(14, 24); G.phantoms = []; G.nextSpawn = 300; G.monsterCount = 0; G.warned = false;
   G.bed = null; G.day = 1; G.sleep = null; G.sleepCd = 0; G.wakeFade = 0;
   G.cam.x = G.player.x; G.cam.y = G.player.y;
   populate(gen);
-  // the first monster sleeps in a cavern far away, but not so far that it never finds you
-  const lair = pickLair(gen.rooms.map((r) => ({ r, d: r.d })), 60) || gen.rooms[gen.rooms.length - 1];
-  spawnMonster(lair.cx * TILE + 16, lair.cy * TILE + 16, MONSTER_WAKE);
+  setupMode(gen);
   G.player.face = -Math.PI / 2;
   // multiplayer: every player builds the same cave from the same seed, so the starting
   // items get the same numbers everywhere; after that, each change to the cave is shared
@@ -61,14 +70,142 @@ function newGame(seed) {
   w.setTile = (x, y, t, mult) => { setTile(x, y, t, mult); if (w.inb(x, y)) Net.tile(y * w.w + x); };
   Net.edits = [];
   G.spectate = false;
+  G.builtMode = G.modeId;
+  applyZoom();
+  UI.dirty = true;
+}
+
+// what the difficulty changes: monsters, the camp, critters, your kit, or (reverse) who you are
+function setupMode(gen) {
+  const M = G.mode, p = G.player, w = G.world;
+  if (M.reverse) {
+    // you are the monster: you start in a far cavern, the survivor at the start of the cave
+    p.hunter = true; p.passDoors = false;
+    const lair = pickLair(gen.rooms.map((r) => ({ r, d: r.d })), 95) || gen.rooms[gen.rooms.length - 1];
+    p.x = lair.cx * TILE + 16; p.y = lair.cy * TILE + 16;
+    p.stunT = HUNT.head; // the survivor gets a head start
+    G.bot = new Bot(gen.spawn.x * TILE + 16, gen.spawn.y * TILE + 16);
+    G.hunterBody = new Monster(p.x, p.y, 0, 0); G.hunterBody.state = 'roam';
+    G.buffT = HUNT.every;
+    G.cam.x = p.x; G.cam.y = p.y;
+    return;
+  }
+  // the cave man's camp
+  const cp = gen.camp;
+  if (cp) {
+    const cx = cp.x * TILE + 16, cy = cp.y * TILE + 16;
+    G.camp = { x: cx, y: cy, r: CAMP.r * TILE, keeper: { x: cx, y: cy - 6, face: Math.PI / 2, sayT: 0 }, stock: [] };
+    G.campMask = new Uint8Array(w.w * w.h);
+    const R = Math.ceil(CAMP.r) + 1;
+    for (let dy = -R; dy <= R; dy++) for (let dx = -R; dx <= R; dx++) if (Math.hypot(dx, dy) < CAMP.r + 0.5 && w.inb(cp.x + dx, cp.y + dy)) G.campMask[(cp.y + dy) * w.w + cp.x + dx] = 1;
+    for (let k = 0; k < 7; k++) {
+      const a = (k / 7) * TAU + 0.3, tx = Math.round(cp.x + Math.cos(a) * (CAMP.r - 0.9)), ty = Math.round(cp.y + Math.sin(a) * (CAMP.r - 0.9));
+      if (w.get(tx, ty) === T.FLOOR) G.torches.push({ x: tx * TILE + 16, y: ty * TILE + 16, big: false, seed: Math.random() * 100, path: null, ver: -1, camp: true });
+    }
+    G.torches.push({ x: cx, y: cy + 58, big: true, seed: Math.random() * 100, path: null, ver: -1, camp: true }); // his campfire
+    G.pickups = G.pickups.filter((pk) => !G.inCamp(pk.x, pk.y, 10));
+    G.restock();
+  }
+  // monsters, each in its own far cavern
+  const rooms = gen.rooms.map((r) => ({ r, d: r.d })), used = new Set();
+  for (let k = 0; k < M.monsters; k++) {
+    const lair = pickLair(rooms, 60 + k * 22, used) || gen.rooms[gen.rooms.length - 1 - k];
+    used.add(lair);
+    spawnMonster(lair.cx * TILE + 16, lair.cy * TILE + 16, M.head + (M.head ? k * 4 : 0));
+  }
+  G.firstWake = M.head;
+  // hard: spiders sit in old webs, vampire bats hang in the caverns
+  if (M.critters) {
+    const A = (w.w * w.h) / (150 * 150), open = gen.open;
+    const spot = (minD) => {
+      for (let k = 0; k < 80; k++) { const i = open[Math.floor(Math.random() * open.length)]; if (gen.bfs[i] >= minD && w.t[i] === T.FLOOR) return { x: (i % w.w) * TILE + 16, y: ((i / w.w) | 0) * TILE + 16 }; }
+      return null;
+    };
+    for (let k = 0; k < Math.round(8 * A); k++) {
+      const o = spot(14);
+      if (!o || G.inCamp(o.x, o.y, 6 * TILE)) continue;
+      addDecal('web', o.x, o.y, 46, Math.random() * TAU, 0.85);
+      G.critters.push(new Critter('spider', o.x, o.y));
+    }
+    const caverns = gen.rooms.filter((r) => r.d > 20 && !r.camp).sort(() => Math.random() - 0.5).slice(0, Math.round(4 * A));
+    for (const r of caverns) for (let k = 0, n = ri(2, 4); k < n; k++) G.critters.push(new Critter('bat', r.cx * TILE + 16 + rr(-20, 20), r.cy * TILE + 16 + rr(-20, 20)));
+  }
+  // easy: iron tools and iron to start with
+  if (M.kit) { p.give('ironpick'); p.give('warhammer'); p.give('ironwrench'); p.give('iron', 8); }
+}
+
+// ---------- the cave man's camp ----------
+G.inCamp = (x, y, margin = 0) => { const c = G.camp; return !!c && dist(x, y, c.x, c.y) < c.r + margin; };
+// a spot just outside the camp, on the side of (x, y)
+G.campEdge = (x, y) => { const c = G.camp, a = Math.atan2(y - c.y, x - c.x); return { x: c.x + Math.cos(a) * (c.r + 2.2 * TILE), y: c.y + Math.sin(a) * (c.r + 2.2 * TILE) }; };
+G.nearKeeper = () => { const c = G.camp, p = G.player; return !!c && p.alive && !p.hunter && dist(c.keeper.x, c.keeper.y, p.x, p.y) < 62; };
+G.openShop = () => { if (G.nearKeeper()) UI.openShop(); };
+// what he has on his blanket today: changes every new day
+G.restock = () => {
+  const c = G.camp;
+  if (!c) return;
+  c.stock = [];
+  for (let k = 0; k < 2; k++) {
+    const u = G.rollUnique();
+    if (u && !c.stock.some((s) => s.id === u)) c.stock.push({ id: u, n: 1, price: 3 + Math.floor(UNIQUE_ORDER.indexOf(u) / 6), left: 1, unique: true });
+  }
+  // water and food always, then a few other things he found
+  for (const [id, n, price, ch] of SHOP_STOCK.filter((s) => s[3] >= 1)) c.stock.push({ id, n, price, left: 2 });
+  const more = SHOP_STOCK.filter((s) => s[3] < 1 && Math.random() < s[3]).sort(() => Math.random() - 0.5).slice(0, 4);
+  for (const [id, n, price] of more) c.stock.push({ id, n, price, left: Math.random() < 0.4 ? 2 : 1 });
+  UI.shopDirty = true;
+};
+G.buy = (k) => {
+  const c = G.camp, p = G.player, s = c && c.stock[k];
+  if (!s || !p.alive) return;
+  if (s.unique && p.owns(s.id)) { G.toast('You already have one of those', ''); return; }
+  if (p.count('gold') < s.price) { G.toast(`You need ${s.price} gold for that`, 'warn'); Sound.deny(); return; }
+  p.inv.gold -= s.price;
+  p.give(s.id, s.n);
+  Sound.coin();
+  if (s.unique) { p.stats.found++; Sound.pickup(true); G.toast(`Bought the ${ITEMS[s.id].name}: ${ITEMS[s.id].desc.charAt(0).toLowerCase() + ITEMS[s.id].desc.slice(1)}`, 'gold'); }
+  if (--s.left <= 0) c.stock.splice(k, 1);
+  UI.shopDirty = true; UI.dirty = true;
+};
+G.sell = (k) => {
+  const [id, n, gold] = SHOP_BUY[k], p = G.player;
+  if (p.count(id) < n) { G.toast(`He wants ${n} ${ITEMS[id].name.toLowerCase()}`, 'warn'); Sound.deny(); return; }
+  p.inv[id] -= n; p.give('gold', gold);
+  Sound.coin();
+  UI.shopDirty = true; UI.dirty = true;
+};
+
+// ---------- reverse mode ----------
+G.huntEnd = (win) => {
+  if (G.state !== 'play') return;
+  G.state = 'dead';
+  Sound.setTension(0);
+  const p = G.player, key = 'rob_best_reverse';
+  let best = 0;
+  try { best = +localStorage.getItem(key) || 0; if (win && (!best || G.time < best)) localStorage.setItem(key, String(G.time)); } catch (_) {}
+  if (win) { Sound.shriek(0.6, 0); G.shake = 12; }
+  setTimeout(() => {
+    document.getElementById('overTitle').textContent = win ? 'You caught it' : 'It got away';
+    document.getElementById('overTime').textContent = win ? `Caught in ${fmtTime(G.time)}` : `It survived ${fmtTime(HUNT.limit)}`;
+    document.getElementById('overStats').textContent = `Reverse · ${p.stats.bites || 0} bites · ${p.stats.smashed || 0} walls smashed` +
+      (win && (!best || G.time < best) ? ' · New best!' : best ? ` · Fastest catch ${fmtTime(best)}` : '');
+    G.showOver();
+  }, 1600);
+};
+// instead of more monsters, you get a buff now and then
+function giveBuff() {
+  const ids = Object.keys(BUFFS), id = ids[Math.floor(Math.random() * ids.length)], b = BUFFS[id];
+  G.buffs[id] = b.dur;
+  Sound.buff();
+  G.toast(`Buff: ${b.name}! For ${b.dur} seconds ${b.desc}.`, 'gold');
   UI.dirty = true;
 }
 
 // the room whose walking distance (in tiles) is closest to "want", preferring further rather than nearer
-function pickLair(list, want) {
+function pickLair(list, want, skip) {
   let best = null, bs = Infinity;
   for (const { r, d } of list) {
-    if (!(d < Infinity) || d < 35) continue;
+    if (!(d < Infinity) || d < 35 || r.camp || (skip && skip.has(r))) continue;
     const s = d < want ? (want - d) * 1.5 : d - want;
     if (s < bs) { bs = s; best = r; }
   }
@@ -98,7 +235,7 @@ function populate(gen) {
   // unique tools and relics, deeper = better
   const spots = [...gen.rooms.slice(1, -1).map((r) => ({ x: r.cx, y: r.cy, d: r.d })), ...gen.deadEnds].sort((a, b) => a.d - b.d);
   const uniques = UNIQUE_DEPTH;
-  const copies = Math.max(2, Math.round(A * 0.8));
+  const copies = Math.max(3, Math.round(A * 1.4)); // tools and relics: plenty of chances to find each one
   for (let c = 0; c < copies; c++) for (const [id, f0] of uniques) {
     const f = f0 * (0.45 + 0.55 * c / (copies - 1)) + (rng() - 0.5) * 0.06;
     let k = clamp(Math.floor(f * (spots.length - 1)), 0, spots.length - 1);
@@ -127,7 +264,7 @@ function populate(gen) {
   for (let k = 0; k < n(95); k++) {
     const o = randOpen(6);
     let [id, n] = rollLoot(LOOT_GROUND, rng);
-    if ((id === 'iron' && o.d < 30) || (id === 'crystal' && o.d < 60) || (id === 'gold' && o.d < 45) || (id === 'medkit' && o.d < 25)) [id, n] = ['wood', 2];
+    if ((id === 'iron' && o.d < 30) || (id === 'crystal' && o.d < 60) || (id === 'gold' && o.d < 22) || (id === 'medkit' && o.d < 25)) [id, n] = ['wood', 2];
     G.pickups.push(mkPickup(id, n, o.x * TILE + rr(8, 24), o.y * TILE + rr(8, 24)));
   }
   for (const de of gen.deadEnds) {
@@ -173,7 +310,7 @@ function populate(gen) {
     addDecal('skeleton', o.x * TILE + 16, o.y * TILE + 16, 30, rng() * TAU, 1);
     const [id, n] = rollLoot(LOOT_CRATE, rng);
     G.pickups.push(mkPickup(id, n, o.x * TILE + 16 + rr(-10, 10), o.y * TILE + 16 + rr(-10, 10)));
-    if (rng() < 0.4) {
+    if (rng() < 0.65) {
       const u = UNIQUE_ORDER[Math.floor(rng() * rng() * UNIQUE_ORDER.length)];
       const pk = mkPickup(u, 1, o.x * TILE + 16 + rr(-10, 10), o.y * TILE + 16 + rr(-10, 10)); pk.unique = true; pk.glow = false;
       G.pickups.push(pk);
@@ -272,7 +409,7 @@ G.wake = (why) => {
   G.sleep = null; G.sleepCd = 2; G.wakeFade = why ? 0.45 : 1;
   Sound.setMuffled(G.state === 'pause');
   if (why) {
-    G.toast({ attack: 'You wake to claws! RUN!', near: 'You jolt awake. Something is right outside!', bell: 'Your bell woke you. It is coming!' }[why], 'dread');
+    G.toast({ attack: 'You wake to claws! RUN!', near: 'You jolt awake. Something is right outside!', bell: 'Your bell woke you. It is coming!', bite: 'Something bit you awake!' }[why], 'dread');
     G.scare = Math.max(G.scare, why === 'attack' ? 0.6 : 0.3);
     G.shake = Math.max(G.shake, 4);
   } else {
@@ -280,8 +417,26 @@ G.wake = (why) => {
     p.hp = 100;
     G.toast(`Day ${G.day}. You feel rested, but hungry and thirsty.`, 'gold');
     Sound.wake();
+    G.resetMonsters();
+    G.restock();
+    if (G.monsters.length) setTimeout(() => { if (G.state === 'play') G.toast('Its tracks lead far away. It lost your trail while you slept.', ''); }, 1800);
   }
   UI.dirty = true;
+};
+// after a night's sleep every monster is back in a far-off cavern, asleep again for the difficulty's head start
+G.resetMonsters = () => {
+  if (!G.monsters.length) return;
+  const p = G.player, w = G.world, fl = new FlowField(w);
+  fl.compute(Math.floor(p.x / TILE), Math.floor(p.y / TILE), (i) => (TD[w.t[i]].solid ? Infinity : 1));
+  const list = G.gen.rooms.map((r) => ({ r, d: fl.cost[r.cy * w.w + r.cx] })), used = new Set();
+  G.monsters.forEach((m, k) => {
+    const lair = pickLair(list, 90 + k * 20, used);
+    if (!lair) return;
+    used.add(lair);
+    m.x = lair.cx * TILE + 16; m.y = lair.cy * TILE + 16; m.vx = m.vy = 0;
+    m.target = { x: m.x, y: m.y }; m.flowVer = -1; m.flowT = 0; m.lastSeen = -99; m.rage = 0; m.stunT = 0; m.breaking = -1; m.crawl = 0; m.reach = 0; m.mouth = 0;
+    m.state = 'dormant'; m.stateT = 0; m.wakeAt = G.time + G.mode.head + (G.mode.head ? k * 4 : 0);
+  });
 };
 const DIRS = ['east', 'south-east', 'south', 'south-west', 'west', 'north-west', 'north', 'north-east'];
 G.dirName = (dx, dy) => DIRS[((Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) % 8) + 8) % 8];
@@ -300,6 +455,12 @@ G.tapBuild = (pt) => {
   if (!p.alive || !pt) return;
   const wx = G.cam.x + (pt.x * G.dpr - G.W / 2) / z, wy = G.cam.y + (pt.y * G.dpr - G.H / 2) / z;
   const tx = Math.floor(wx / TILE), ty = Math.floor(wy / TILE), cx = tx * TILE + 16, cy = ty * TILE + 16;
+  if (p.hunter) return;
+  const c = G.camp;
+  if (c && dist(wx, wy, c.keeper.x, c.keeper.y) < 26) {
+    if (G.nearKeeper()) G.openShop(); else G.toast('Walk up to the cave man to trade.', '');
+    return;
+  }
   const b = G.bed;
   if (b && Math.floor(b.x / TILE) === tx && Math.floor(b.y / TILE) === ty && dist(b.x, b.y, p.x, p.y) < 3.3 * TILE) {
     if (G.nearBed()) G.trySleep(); else G.toast('Walk up to your bed to sleep.', '');
@@ -359,7 +520,8 @@ G.breakTile = (tx, ty, by) => {
   }
   w.setTile(tx, ty, d.built || d.onFloor ? T.FLOOR : T.RUBBLE);
   const col = d.map;
-  G.fx.burst(by === 'monster' ? 26 : 18, () => {
+  const brute = by === 'monster' || by === 'hunter';
+  G.fx.burst(brute ? 26 : 18, () => {
     const a = Math.random() * TAU, s = rr(30, 170);
     return { x: cx + rr(-10, 10), y: cy + rr(-10, 10), vx: Math.cos(a) * s, vy: Math.sin(a) * s, vz: rr(40, 160), g: 320, bounce: 0.35, life: rr(0.8, 1.8), size: rr(2, 5), col, shape: 's', vr: rr(-10, 10), drag: 1.2 };
   });
@@ -367,8 +529,8 @@ G.breakTile = (tx, ty, by) => {
   if (d.mat === 'crystal') G.fx.burst(12, () => ({ x: cx, y: cy, vx: rr(-120, 120), vy: rr(-120, 120), life: rr(0.3, 0.8), size: 1.5, col: '#9ff4ff', glow: true, drag: 3 }));
   addDecal('pebbles', cx, cy, 28, Math.random() * TAU, 1);
   const pd = dist(cx, cy, p.x, p.y), vol = Math.pow(clamp(1 - pd / (26 * TILE), 0, 1), 1.4);
-  Sound.breakTile(d.mat, Math.max(0.1, vol * (by === 'monster' ? 1 : 0.7)), clamp((cx - p.x) / (9 * TILE), -1, 1));
-  G.shake = Math.max(G.shake, (by === 'monster' ? 9 : 3) * vol);
+  Sound.breakTile(d.mat, Math.max(0.1, vol * (brute ? 1 : 0.7)), clamp((cx - p.x) / (9 * TILE), -1, 1));
+  G.shake = Math.max(G.shake, (brute ? 9 : 3) * vol);
   if (by === 'monster' && d.built && pd < 16 * TILE) G.toast(`It broke through your ${d.name.toLowerCase()}!`, 'warn');
   UI.dirty = true;
 };
@@ -377,17 +539,21 @@ G.gameOver = () => {
   Sound.setTension(0);
   const p = G.player;
   let best = 0;
-  try { best = +localStorage.getItem('rob_best') || 0; if (G.time > best) localStorage.setItem('rob_best', String(G.time)); } catch (_) {}
-  const title = { monster: 'It caught you', starved: 'You starved in the dark', thirst: 'You died of thirst' }[p.cause] || 'You died';
+  const key = G.bestKey();
+  try { best = +localStorage.getItem(key) || 0; if (G.time > best) localStorage.setItem(key, String(G.time)); } catch (_) {}
+  const title = { monster: 'It caught you', starved: 'You starved in the dark', thirst: 'You died of thirst', camp: 'You withered by the fire', bite: 'The dark ate you alive' }[p.cause] || 'You died';
   setTimeout(() => {
     document.getElementById('overTitle').textContent = title;
     document.getElementById('overTime').textContent = `You survived ${fmtTime(G.time)} · Day ${G.day}`;
+    document.getElementById('overTitle').dataset.mode = G.mode.name;
     document.getElementById('overStats').textContent =
-      `${p.stats.built} things built · ${p.stats.mined} tiles dug · ${p.stats.found} relics and tools found` +
+      `${G.mode.name} · ${p.stats.built} things built · ${p.stats.mined} tiles dug · ${p.stats.found} relics and tools found` +
       (G.time > best ? ' · New best!' : ` · Best ${fmtTime(best)}`);
     G.showOver();
   }, 1600);
 };
+// medium keeps the key the game has always used
+G.bestKey = (id = G.modeId) => (id === 'medium' ? 'rob_best' : 'rob_best_' + id);
 G.showOver = () => {
   const again = document.getElementById('btnAgain');
   const friendAlive = Net.role && Net.friendList().some((f) => f.inGame && f.player.alive);
@@ -403,7 +569,8 @@ G.showOver = () => {
 G.leaveGame = async () => {
   await Net.leave();
   G.spectate = false;
-  for (const id of ['over', 'pause', 'mp']) document.getElementById(id).classList.add('hidden');
+  Tut.on = false; Tut.el.classList.add('hidden'); UI.closeShop();
+  for (const id of ['over', 'pause', 'mp', 'shop']) document.getElementById(id).classList.add('hidden');
   UI.els.hud.classList.add('hidden');
   document.body.classList.remove('playing');
   Sound.setTension(0); Sound.setMuffled(false);
@@ -413,6 +580,7 @@ G.leaveGame = async () => {
   MP.refresh();
 };
 G.pause = (on) => {
+  if (on) UI.closeShop();
   if (on && G.state === 'play') { G.state = 'pause'; document.getElementById('pause').classList.remove('hidden'); Sound.setMuffled(true); }
   else if (!on && G.state === 'pause') { G.state = 'play'; document.getElementById('pause').classList.add('hidden'); Sound.setMuffled(!!G.sleep); }
 };
@@ -447,15 +615,18 @@ function computeTarget() {
 
 function handleActions() {
   for (const a of Input.actions) {
+    if (a === 'pause' && UI.shopOpen) { UI.closeShop(); continue; }
     if (a === 'pause') { if (G.state === 'play') G.pause(true); else if (G.state === 'pause') G.pause(false); continue; }
     if (a === 'blur') { if (G.state === 'play') G.pause(true); continue; }
     if (a === 'map') { UI.toggleMap(); continue; }
     if (G.state !== 'play' || G.sleep) continue;
     const p = G.player;
+    if (p.hunter) continue; // the monster has no builds, items or tools
     if (a === 'tap') { G.tapBuild(Input.tapAt); continue; }
     if (a === 'prev') G.select(p.sel - 1);
     else if (a === 'next') G.select(p.sel + 1);
     else if (a.startsWith('sel')) G.select(+a.slice(3));
+    else if (a === 'builds') UI.toggleBuilds();
     else if (a === 'eat') p.quickUse('eat');
     else if (a === 'drink') p.quickUse('drink');
     else if (a === 'heal') p.quickUse('heal');
@@ -484,10 +655,33 @@ function update(dt) {
     }
   }
 
+  // critters
+  for (let i = G.critters.length - 1; i >= 0; i--) {
+    const c = G.critters[i];
+    if (c.dead) { G.critters.splice(i, 1); continue; }
+    if (playing) c.update(dt);
+  }
+  // reverse: the survivor runs, your buffs tick down, a new buff now and then, and the clock runs out
+  if (G.bot && playing) {
+    G.bot.update(dt);
+    for (const k in G.buffs) { G.buffs[k] -= dt; if (G.buffs[k] <= 0) { delete G.buffs[k]; UI.dirty = true; } }
+    G.buffT -= dt;
+    if (G.buffT <= 0) { G.buffT = HUNT.every; giveBuff(); }
+    if (G.time >= HUNT.limit) G.huntEnd(false);
+  }
+  // the cave man turns to watch you, and talks when you come close
+  const cm = G.camp;
+  if (cm && playing) {
+    const k = cm.keeper, d = dist(k.x, k.y, p.x, p.y);
+    if (d < 7 * TILE) k.face += angDiff(k.face, Math.atan2(p.y - k.y, p.x - k.x)) * Math.min(1, dt * 3);
+    k.sayT -= dt;
+    if (d < 3.2 * TILE && k.sayT <= 0 && p.alive) { k.sayT = 9; G.floats.a.push({ x: k.x, y: k.y - 22, text: KEEPER_LINES[Math.floor(Math.random() * KEEPER_LINES.length)], col: '#ffd890', t: 0, life: 3.2 }); }
+    if (UI.shopOpen && !G.nearKeeper() && d > 70) UI.closeShop();
+  }
   // creeping dread before it wakes
-  if (playing && !G.warned && G.time > MONSTER_WAKE * 0.5) { G.warned = true; G.toast('Something is scratching, far away...', 'dread'); Sound.whisper(0.25, rr(-1, 1)); }
+  if (playing && !G.warned && G.monsters.length && G.time > G.firstWake * 0.5) { G.warned = true; G.toast('Something is scratching, far away...', 'dread'); Sound.whisper(0.25, rr(-1, 1)); }
   // more of them over time
-  if (playing && Net.role !== 'guest' && G.time >= G.nextSpawn && G.monsters.length < 4) {
+  if (playing && Net.role !== 'guest' && G.time >= G.nextSpawn && G.monsters.length < G.mode.max) {
     G.nextSpawn += 300;
     const fl = new FlowField(w);
     fl.compute(Math.floor(p.x / TILE), Math.floor(p.y / TILE), (i) => (TD[w.t[i]].solid ? Infinity : 1));
@@ -507,7 +701,7 @@ function update(dt) {
       if (!w.solid(Math.floor(pk.x / TILE), Math.floor(ny / TILE))) pk.y = ny; else pk.vy *= -0.4;
       if (pk.z <= 0) { pk.z = 0; if (Math.abs(pk.vz) > 60) pk.vz = -pk.vz * 0.4; else { pk.vz = 0; pk.vx = pk.vy = 0; } }
     }
-    if (playing && p.alive && pk.z < 3 && dist(pk.x, pk.y, p.x, p.y) < 20) {
+    if (playing && p.alive && !p.hunter && pk.z < 3 && dist(pk.x, pk.y, p.x, p.y) < 20) {
       G.pickups.splice(i, 1);
       if (pk.uid !== undefined) Net.edit('k', pk.uid);
       const it = ITEMS[pk.id];
@@ -641,7 +835,7 @@ function update(dt) {
     G.cam.x = p.x + Math.cos(G.menuT * 0.15) * 30; G.cam.y = p.y + Math.sin(G.menuT * 0.12) * 20;
   } else { G.cam.x = damp(G.cam.x, tx, 5, dt); G.cam.y = damp(G.cam.y, ty, 5, dt); }
 
-  if (playing) UI.update();
+  if (playing) { UI.update(); Tut.update(dt); }
 }
 
 // alarm bells and water basins
@@ -715,11 +909,21 @@ function buildLights(view, camC) {
   let flick = 0.96 + Math.sin(G.time * 13) * 0.02 + Math.sin(G.time * 31) * 0.02;
   if (G.blackout > 0) flick *= 0.05;
   else if ((G.near || 0) > 0 && Math.random() < 0.12 + G.near * 0.35) flick *= rr(0.12, 0.85);
-  if (p.alive) {
+  if (p.hunter) {
+    // the monster sees a little way in the dark all around it
+    L.push({ x: p.x, y: p.y, r: 330, i: 0.85, path: lightPath(w, { x: p.x, y: p.y, r: 330, rays: 96, pen: 30 }, markExplored), col: [255, 60, 40], ci: 0.05 });
+  } else if (p.alive) {
     const fx = p.x + Math.cos(p.face) * 5, fy = p.y + Math.sin(p.face) * 5;
     L.push({ x: p.x, y: p.y, r: 92 * lamp, i: 0.82 * flick, path: lightPath(w, { x: p.x, y: p.y, r: 92 * lamp, rays: 80, pen: 30 }, markExplored), col: [255, 205, 150], ci: 0.05 });
     L.push({ x: fx, y: fy, r: 300 * lamp, i: 0.9 * flick, path: lightPath(w, { x: fx, y: fy, r: 300 * lamp, cone: true, dir: p.face, spread: 0.52, rays: 96, pen: 30 }, markExplored), col: [255, 228, 185], ci: 0.07 });
     L.push({ x: fx, y: fy, r: 320 * lamp, i: 0.55 * flick, path: lightPath(w, { x: fx, y: fy, r: 320 * lamp, cone: true, dir: p.face, spread: 0.24, rays: 48, pen: 30 }), col: null });
+  }
+  // the survivor's lamp gives it away
+  const bot = G.bot;
+  if (bot && bot.alive && inView(bot.x, bot.y, 330)) {
+    const bx = bot.x + Math.cos(bot.face) * 5, by = bot.y + Math.sin(bot.face) * 5;
+    L.push({ x: bot.x, y: bot.y, r: 92, i: 0.75, path: lightPath(w, { x: bot.x, y: bot.y, r: 92, rays: 48, pen: 30 }), col: [255, 205, 150], ci: 0.05 });
+    L.push({ x: bx, y: by, r: 300, i: 0.85, path: lightPath(w, { x: bx, y: by, r: 300, cone: true, dir: bot.face, spread: 0.52, rays: 64, pen: 30 }), col: [255, 228, 185], ci: 0.07 });
   }
   for (const f of Net.friendList()) {
     const q = f.player;
@@ -763,7 +967,7 @@ function drawTiles(view) {
   const wallish = (x, y) => { const d = TD[w.get(x, y)]; return d.solid && !d.onFloor; };
   const natural = (x, y) => { const d = TD[w.get(x, y)]; return d.solid && !d.onFloor && !d.built; };
   const glow = G.glowTiles; glow.length = 0;
-  const tOff = G.time * 7;
+  const tOff = G.time * 7, shadeRock = !!G.mode.reverse;
   for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
     const i = y * W + x, t = w.t[i], v = w.v[i], d = TD[t], px = x * TILE, py = y * TILE;
     const sx = (x % BIG) * TEX, sy = (y % BIG) * TEX, bk = Tex.baseOf[t];
@@ -786,6 +990,15 @@ function drawTiles(view) {
         // a door swings open while you stand in it
         ctx.globalAlpha = d.door && w.circleHitsTile(G.player.x, G.player.y, G.player.r, x, y) ? 0.3 : d.alpha || 1;
         ctx.drawImage(Tex.tiles[t][v], px, py, S, S); ctx.globalAlpha = 1;
+        const rf = w.rf[i];
+        if (rf) {
+          for (let k = 0; k < rf; k++) {
+            const yy = py + (rf === 1 ? 16 : 7 + k * (18 / (rf - 1)));
+            ctx.fillStyle = 'rgba(28,30,34,0.95)'; ctx.fillRect(px + 1, yy - 1.8, 30, 3.6);
+            ctx.fillStyle = '#9aa2ac'; ctx.fillRect(px + 1, yy - 1.8, 30, 1);
+            ctx.fillStyle = '#d8dde2'; for (const rx of [4, 16, 28]) { ctx.beginPath(); ctx.arc(px + rx, yy, 1.1, 0, TAU); ctx.fill(); }
+          }
+        }
       }
     } else {
       if (bk) { ctx.drawImage(Tex.base[bk], sx, sy, TEX, TEX, px, py, S, S); ctx.drawImage(Tex.feat[t][v], px, py, S, S); }
@@ -794,6 +1007,7 @@ function drawTiles(view) {
       if (!wallish(x, y - 1)) ctx.drawImage(Tex.ov.rim, px, py, S, S);
       if (!wallish(x - 1, y)) ctx.drawImage(Tex.ov.sideL, px, py, S, S);
       if (!wallish(x + 1, y)) ctx.drawImage(Tex.ov.sideR, px, py, S, S);
+      if (shadeRock) { ctx.fillStyle = 'rgba(0,0,0,0.5)'; ctx.fillRect(px, py, S, S); } // zoomed far out, the tunnels must stand out from the rock
     }
     if (d.solid && w.hp[i] < w.maxhp[i]) {
       const r = w.hp[i] / w.maxhp[i];
@@ -862,6 +1076,8 @@ function drawWorldObjects(view) {
       ctx.restore();
     }
   }
+  const cm = G.camp;
+  if (cm && inV(cm.keeper.x, cm.keeper.y, 80)) drawKeeper(cm);
   for (const t of G.torches) {
     if (!inV(t.x, t.y)) continue;
     if (t.big) { ctx.drawImage(Tex.icon.b_brazier, t.x - 14, t.y - 14, 28, 28); continue; }
@@ -891,6 +1107,60 @@ function drawWorldObjects(view) {
     ctx.beginPath(); ctx.ellipse(pk.x + 1, pk.y + 4, s * 0.38, s * 0.18, 0, 0, TAU); ctx.fill();
     ctx.drawImage(Tex.icon[pk.id], pk.x - s / 2, pk.y - s / 2 - pk.z - 2 + b, s, s);
   }
+}
+
+// a hunched old man in furs, sitting on a rock, his finds laid out on a blanket in front of him
+function drawKeeper(cm) {
+  const k = cm.keeper, t = G.time, bx = k.x, by = k.y + 30;
+  ctx.save(); ctx.translate(bx, by); ctx.scale(1.3, 1.3);
+  ctx.fillStyle = '#4a2c22'; ctx.beginPath(); ctx.roundRect(-20, -6, 40, 15, 3); ctx.fill();
+  ctx.strokeStyle = '#7a4a30'; ctx.lineWidth = 1; ctx.strokeRect(-18, -4, 36, 11);
+  const goods = cm.stock.slice(0, 5);
+  goods.forEach((s, i) => { const ic = Tex.icon[s.id]; if (ic) ctx.drawImage(ic, -18 + i * 7.6, -5, 9, 9); });
+  ctx.restore();
+  ctx.save(); ctx.translate(k.x, k.y); ctx.scale(1.45, 1.45);
+  ctx.fillStyle = 'rgba(0,0,0,0.45)'; ctx.beginPath(); ctx.ellipse(1.5, 4, 14, 11, 0, 0, TAU); ctx.fill();
+  ctx.fillStyle = '#3a3633'; ctx.beginPath(); ctx.ellipse(-2, 2, 10, 8, 0, 0, TAU); ctx.fill(); // his rock
+  ctx.rotate(k.face);
+  const sway = Math.sin(t * 1.3) * 0.6;
+  // fur cloak with a ragged edge
+  ctx.fillStyle = '#5e4630';
+  ctx.beginPath();
+  for (let a = 0; a <= 24; a++) { const ang = (a / 24) * TAU, r = (a % 2 ? 10.5 : 12) + sway * 0.3; ctx.lineTo(Math.cos(ang) * r * 0.95 - 1, Math.sin(ang) * r); }
+  ctx.closePath(); ctx.fill();
+  ctx.strokeStyle = 'rgba(30,18,10,0.6)'; ctx.lineWidth = 0.8;
+  for (let i = 0; i < 7; i++) { const a = i * 0.9; ctx.beginPath(); ctx.moveTo(Math.cos(a) * 4, Math.sin(a) * 4); ctx.lineTo(Math.cos(a) * 9.5, Math.sin(a) * 9.5); ctx.stroke(); }
+  // a gnarled staff
+  ctx.strokeStyle = '#6a4a28'; ctx.lineWidth = 2.2; ctx.beginPath(); ctx.moveTo(-4, 11); ctx.lineTo(14, 9); ctx.stroke();
+  ctx.fillStyle = '#c8b898'; ctx.beginPath(); ctx.arc(14.5, 9, 2.2, 0, TAU); ctx.fill();
+  // head: wild grey hair and a long beard
+  ctx.fillStyle = '#8a8478'; ctx.beginPath(); ctx.ellipse(1, 0, 6.5, 6.8, 0, 0, TAU); ctx.fill();
+  ctx.fillStyle = '#b8a888'; ctx.beginPath(); ctx.ellipse(3.6, 0, 3.4, 3.8, 0, 0, TAU); ctx.fill();
+  ctx.fillStyle = '#d8d2c4'; ctx.beginPath(); ctx.moveTo(4, -3); ctx.quadraticCurveTo(13 + sway, 0, 4, 3); ctx.closePath(); ctx.fill();
+  ctx.strokeStyle = '#a8a094'; ctx.lineWidth = 0.7;
+  for (let i = 0; i < 6; i++) { const a = Math.PI * 0.6 + i * 0.4; ctx.beginPath(); ctx.moveTo(Math.cos(a) * 5, Math.sin(a) * 5); ctx.lineTo(Math.cos(a) * 8.5, Math.sin(a) * 8.5 + sway); ctx.stroke(); }
+  ctx.fillStyle = '#140c08'; for (const s of [-1, 1]) { ctx.beginPath(); ctx.arc(5, s * 1.6, 0.8, 0, TAU); ctx.fill(); }
+  ctx.restore();
+}
+
+// reverse mode: the scent buff puts an arrow at your feet that points to it
+function drawScent() {
+  const p = G.player, b = G.bot;
+  if (!b || !b.alive || !(G.buffs.scent > 0)) return;
+  const a = Math.atan2(b.y - p.y, b.x - p.x), r = 34, pul = 0.6 + Math.sin(G.time * 6) * 0.3;
+  ctx.save(); ctx.translate(p.x + Math.cos(a) * r, p.y + Math.sin(a) * r); ctx.rotate(a);
+  ctx.globalCompositeOperation = 'lighter';
+  ctx.fillStyle = `rgba(255,70,50,${pul})`;
+  ctx.beginPath(); ctx.moveTo(9, 0); ctx.lineTo(-5, -6); ctx.lineTo(-2, 0); ctx.lineTo(-5, 6); ctx.closePath(); ctx.fill();
+  ctx.restore();
+}
+
+// with no darkness, whatever is on screen counts as explored
+function markView(view) {
+  const w = G.world;
+  const x0 = Math.max(0, Math.floor(view.x0 / TILE)), x1 = Math.min(w.w - 1, Math.floor(view.x1 / TILE));
+  const y0 = Math.max(0, Math.floor(view.y0 / TILE)), y1 = Math.min(w.h - 1, Math.floor(view.y1 / TILE));
+  for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) if (!w.explored[y * w.w + x]) markExplored(x, y);
 }
 
 function drawEmissive(view) {
@@ -949,6 +1219,8 @@ function drawEmissive(view) {
       ctx.globalCompositeOperation = 'source-over';
     }
   }
+  for (const c of G.critters) if (c.x > view.x0 && c.x < view.x1 && c.y > view.y0 && c.y < view.y1 && dist(c.x, c.y, p.x, p.y) < 14 * TILE) c.drawEyes(ctx);
+  if (p.hunter && G.hunterBody) G.hunterBody.drawEyes(ctx);
   // eyes in the dark: only if it could see you too
   for (const m of G.monsters) {
     if (m.state === 'dormant') continue;
@@ -968,6 +1240,23 @@ function drawTarget() {
   const { tx, ty } = G.target, w = G.world, p = G.player;
   const t = w.get(tx, ty), d = TD[t], b = BUILDS[p.sel];
   const px = tx * TILE, py = ty * TILE;
+  const box = (col) => {
+    ctx.strokeStyle = col; ctx.lineWidth = 1; ctx.setLineDash([4, 3]); ctx.lineDashOffset = -G.time * 12;
+    ctx.strokeRect(px + 1, py + 1, TILE - 2, TILE - 2); ctx.setLineDash([]);
+  };
+  const pul = 0.55 + Math.sin(G.time * 6) * 0.2;
+  // the monster: only what it built can be smashed
+  if (p.hunter) { if (d.built || t === T.CRATE) box(`rgba(255,80,60,${pul})`); return; }
+  // the wrench: blue on a damaged wall, gold on one it can still reinforce
+  if (b.fix) {
+    const i = ty * w.w + tx, W = p.W;
+    box(!d.built || !W ? `rgba(255,110,90,${pul * 0.8})` : w.hp[i] < w.maxhp[i] - 0.5 ? `rgba(150,205,255,${pul})` : W.rf > w.rf[i] ? `rgba(255,215,120,${pul})` : `rgba(200,190,170,${pul * 0.6})`);
+    if (d.built && w.hp[i] < w.maxhp[i]) {
+      ctx.fillStyle = 'rgba(0,0,0,0.6)'; ctx.fillRect(px + 3, py - 5, 26, 3);
+      ctx.fillStyle = '#9fd0ff'; ctx.fillRect(px + 3, py - 5, 26 * (w.hp[i] / w.maxhp[i]), 3);
+    }
+    return;
+  }
   const canBuild = !d.solid && t !== T.WATER && !G.objectAt(tx, ty) && p.canAfford(b.cost) && p.H.tier >= b.req && !w.circleHitsTile(p.x, p.y, p.r + 1, tx, ty);
   if (canBuild && b.tile !== undefined) {
     ctx.globalAlpha = 0.28; ctx.drawImage(Tex.tiles[b.tile][0], px, py, TILE, TILE); ctx.globalAlpha = 1;
@@ -997,15 +1286,20 @@ function render() {
   drawTiles(view);
   drawWorldObjects(view);
   G.fx.draw(ctx, false, view);
+  for (const c of G.critters) if (c.x > view.x0 - 20 && c.x < view.x1 + 20 && c.y > view.y0 - 20 && c.y < view.y1 + 20) c.draw(ctx);
+  if (G.bot && G.bot.alive && G.bot.x > view.x0 - 30 && G.bot.x < view.x1 + 30 && G.bot.y > view.y0 - 30 && G.bot.y < view.y1 + 30) G.bot.draw(ctx);
   for (const m of G.monsters) if (m.x > view.x0 - 110 && m.x < view.x1 + 110 && m.y > view.y0 - 110 && m.y < view.y1 + 110) m.draw(ctx);
   if (G.player.alive) G.player.draw(ctx);
   for (const f of Net.friendList()) if (f.inGame && f.player.alive) f.player.draw(ctx);
 
+  // party mode and the night sight buff: no darkness at all; as the monster you see dimly in the dark
   const lights = buildLights(view, cam);
-  lighting.render(ctx, W, H, cam, lights, 'rgb(3,3,6)');
+  if (G.mode.bright || G.mode.reverse) markView(view);
+  if (!G.mode.bright && !(G.buffs.sight > 0)) lighting.render(ctx, W, H, cam, lights, G.mode.reverse ? 'rgba(16,3,3,0.58)' : 'rgb(3,3,6)');
 
   ctx.setTransform(z, 0, 0, z, W / 2 - cam.x * z, H / 2 - cam.y * z);
   drawEmissive(view);
+  drawScent();
   Net.drawTags(ctx);
   G.fx.draw(ctx, true, view);
   drawTarget();
@@ -1065,7 +1359,7 @@ function frame(now) {
 
 function startGame(fresh) {
   Sound.init();
-  if (fresh) newGame((Math.random() * 1e9) | 0);
+  if (fresh || G.builtMode !== G.modeId) newGame((Math.random() * 1e9) | 0);
   document.getElementById('menu').classList.add('hidden');
   document.getElementById('over').classList.add('hidden');
   document.getElementById('pause').classList.add('hidden');
@@ -1074,10 +1368,16 @@ function startGame(fresh) {
   Sound.setMuffled(false);
   G.state = 'play';
   UI.dirty = true;
-  G.toast(Net.role ? 'Stay close to your friend. It hunts whoever is nearest.' : 'Find water, food and better tools. Do not let it catch you.', '');
+  G.toast(Net.role ? 'Stay close to your friend. It hunts whoever is nearest.' : G.mode.reverse ? (Input.isTouch ? 'You are the monster. Find the survivor (blue on your map) and catch it. Hold SMASH at its walls.' : 'You are the monster. Find the survivor (blue on your map) and catch it. Shift runs, hold F or right click to smash its walls.') : 'Find water, food and better tools. Do not let it catch you.', '');
+  if (G.camp && !G.mode.reverse) setTimeout(() => { if (G.state === 'play') G.toast(`Firelight to the ${G.dirName(G.camp.x - G.player.x, G.camp.y - G.player.y)}: the cave man's camp is on your map.`, ''); }, 3500);
   G.spectate = false;
   MP.refresh();
   Net.send(); // a new cave reaches the others at once
+  // the tutorial: on your very first game, or when asked for from the menu
+  let seen = false;
+  try { seen = !!localStorage.getItem('rob_tut_done'); } catch (_) {}
+  if (!G.mode.reverse && !Net.role && (G.wantTut || !seen)) Tut.start(); else { Tut.on = false; Tut.el.classList.add('hidden'); }
+  G.wantTut = false;
 }
 
 // the loading screen: each step is real work, and the bar moves when it is done
@@ -1098,8 +1398,13 @@ async function boot() {
   document.addEventListener('visibilitychange', () => { if (document.hidden) G.pause(true); });
   newGame((Math.random() * 1e9) | 0);
   LoadUI.step('Something is waking up...'); await LoadUI.paint();
-  try { const b = +localStorage.getItem('rob_best'); if (b) document.getElementById('best').textContent = `Your best: ${fmtTime(b)}`; } catch (_) {}
+  UI.initModes();
+  Tut.init();
   document.getElementById('btnStart').addEventListener('click', () => startGame(false));
+  document.getElementById('btnTut').addEventListener('click', () => {
+    if (G.mode.reverse) { G.setMode('medium'); UI.initModes(); }
+    G.wantTut = true; startGame(false);
+  });
   document.getElementById('btnResume').addEventListener('click', () => G.pause(false));
   document.getElementById('btnRestart').addEventListener('click', () => startGame(true));
   document.getElementById('btnAgain').addEventListener('click', (e) => {

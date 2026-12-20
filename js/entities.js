@@ -14,6 +14,8 @@ class Player {
     this.inv = { wood: 6, stone: 3, flask: 1, flare: 1 };
     this.hammers = new Set(['mallet']); this.picks = new Set(['rustypick']); this.relics = new Set();
     this.hammer = 'mallet'; this.pick = 'rustypick';
+    this.wrenches = new Set(); this.wrench = null; // the best wrench you own (none at first)
+    this.stunT = 0; this.biteCd = 0; this.smashT = 0; // reverse mode: when you are the monster
     this.sel = 0;
     this.buildCd = 0; this.useCd = 0; this.bashCd = 0; this.drinkCd = 0; this.failCd = 0;
     this.mineIdx = -1; this.mineProg = 0;
@@ -25,10 +27,11 @@ class Player {
   }
   get H() { return ITEMS[this.hammer]; }
   get P() { return ITEMS[this.pick]; }
+  get W() { return this.wrench ? ITEMS[this.wrench] : null; }
   count(id) { return this.inv[id] || 0; }
   canAfford(cost) { for (const k in cost) if (this.count(k) < cost[k]) return false; return true; }
   spend(cost) { for (const k in cost) this.inv[k] -= cost[k]; G.ui.dirty = true; }
-  owns(id) { return this.hammers.has(id) || this.picks.has(id) || this.relics.has(id); }
+  owns(id) { return this.hammers.has(id) || this.picks.has(id) || this.relics.has(id) || this.wrenches.has(id); }
   give(id, n = 1) {
     const it = ITEMS[id];
     if (it.kind === 'hammer') {
@@ -37,6 +40,9 @@ class Player {
     } else if (it.kind === 'pick') {
       this.picks.add(id);
       if (PICK_ORDER.indexOf(id) > PICK_ORDER.indexOf(this.pick)) this.pick = id;
+    } else if (it.kind === 'wrench') {
+      this.wrenches.add(id);
+      if (WRENCH_ORDER.indexOf(id) > WRENCH_ORDER.indexOf(this.wrench)) this.wrench = id;
     } else if (it.kind === 'relic') this.relics.add(id);
     else this.inv[id] = this.count(id) + n;
     G.ui.dirty = true;
@@ -54,7 +60,8 @@ class Player {
   }
 
   update(dt, inp) {
-    const w = G.world;
+    const w = G.world, M = G.mode;
+    if (this.hunter) return this.huntUpdate(dt, inp);
     const ptx = Math.floor(this.x / TILE), pty = Math.floor(this.y / TILE);
     const onWater = w.get(ptx, pty) === T.WATER;
     let mx = inp.move.x, my = inp.move.y;
@@ -69,6 +76,7 @@ class Player {
     if (onWater) sp *= 0.62;
     if (starving) sp *= 0.85;
     if (this.hp < 25) sp *= 0.92;
+    sp *= M.pSpeed || 1;
 
     const rate = mag > 0.05 ? 14 : 11;
     this.vx = damp(this.vx, mx * sp, rate, dt);
@@ -94,15 +102,32 @@ class Player {
     if (this.buff > 0) this.buff -= dt;
 
     // ---- needs ----
-    const sprintMul = this.sprinting ? 1.7 : 1;
+    const sprintMul = (this.sprinting ? 1.7 : 1) * M.drain;
     this.hunger = Math.max(0, this.hunger - 0.38 * dt * sprintMul * (this.relics.has('satchel') ? 0.65 : 1));
     this.thirst = Math.max(0, this.thirst - 0.48 * dt * sprintMul * (this.relics.has('canteen') ? 0.65 : 1));
-    if (this.hunger <= 0) { this.hp -= 1.2 * dt; if (this.hp <= 0) this.die('starved'); }
-    if (this.thirst <= 0) { this.hp -= 1.5 * dt; if (this.hp <= 0) this.die('thirst'); }
+    // by the cave man's fire: safe from it, but you dry out fast (from full to dead in about a minute)
+    const camp = G.inCamp(this.x, this.y);
+    if (camp) {
+      this.hunger = Math.max(0, this.hunger - CAMP.hunger * dt);
+      this.thirst = Math.max(0, this.thirst - CAMP.thirst * dt);
+      if (this.hunger <= 0 || this.thirst <= 0) this.hp -= CAMP.hurt * dt;
+    }
+    if (camp !== this.inCamp) {
+      this.inCamp = camp;
+      if (camp && G.time - (this.campMsgT || -99) > 20) {
+        this.campMsgT = G.time;
+        G.toast('The cave man\'s camp. It can\'t come in here, but the dry heat makes you hungry and thirsty fast.', 'gold');
+      } else if (!camp) G.toast('You leave the firelight.', '');
+      G.ui.dirty = true;
+    }
+    if (this.hunger <= 0) { this.hp -= 1.2 * dt; if (this.hp <= 0) this.die(camp ? 'camp' : 'starved'); }
+    if (this.thirst <= 0) { this.hp -= 1.5 * dt; if (this.hp <= 0) this.die(camp ? 'camp' : 'thirst'); }
+    if (camp && this.hp <= 0) this.die('camp');
     if (this.hunger > 50 && this.thirst > 50 && G.time - this.lastHurt > 5) this.hp = Math.min(100, this.hp + 0.6 * dt * (this.relics.has('locket') ? 2 : 1));
     this.warn('hunger', this.hunger < 25, 'Your stomach is cramping. Eat something.');
     this.warn('thirst', this.thirst < 25, 'Your throat is dry. Find water.');
     this.warn('hp', this.hp < 30, 'You are badly hurt.');
+    this.warn('campdry', camp && (this.hunger < 35 || this.thirst < 35), 'You are drying out by the fire. Leave the camp!');
 
     // ---- footsteps ----
     if (speed > 25) {
@@ -135,6 +160,70 @@ class Player {
     else { this.mineIdx = -1; this.mineProg = Math.max(0, this.mineProg - dt * 60); }
   }
 
+  // reverse mode: you are the monster, hunting the survivor (G.bot)
+  huntUpdate(dt, inp) {
+    const w = G.world, bot = G.bot, B = G.buffs;
+    this.stunT -= dt; this.biteCd -= dt; this.failCd -= dt; this.smashT -= dt;
+    let mx = inp.move.x, my = inp.move.y, mag = Math.hypot(mx, my);
+    if (mag > 1) { mx /= mag; my /= mag; mag = 1; }
+    if (this.stunT > 0) { mx = my = 0; mag = 0; }
+    if (this.exhausted && this.stam > 35) this.exhausted = false;
+    this.sprinting = inp.sprint && mag > 0.2 && !this.exhausted && this.stam > 0;
+    let sp = this.sprinting ? HUNT.run : HUNT.walk;
+    if (B.frenzy > 0) sp *= 1.4;
+    if (w.tileAt(this.x, this.y) === T.WATER) sp *= 0.75;
+    this.vx = damp(this.vx, mx * sp, 12, dt); this.vy = damp(this.vy, my * sp, 12, dt);
+    this.kx = damp(this.kx, 0, 7, dt); this.ky = damp(this.ky, 0, 7, dt);
+    w.moveCircle(this, (this.vx + this.kx) * dt, (this.vy + this.ky) * dt);
+    let want = mag > 0.08 ? Math.atan2(my, mx) : inp.aim;
+    if (G.target && G.target.mouse && inp.useHeld) want = Math.atan2(G.target.cy - this.y, G.target.cx - this.x);
+    if (want != null) this.face += angDiff(this.face, want) * Math.min(1, dt * 14);
+    const speed = Math.hypot(this.vx, this.vy);
+    if (this.sprinting && speed > 40 && !(B.tireless > 0)) {
+      this.stam -= 15 * dt;
+      if (this.stam <= 0) { this.stam = 0; this.exhausted = true; }
+    } else this.stam = Math.min(100, this.stam + (speed < 20 ? 22 : 13) * dt);
+    // the body: legs, arms, jaw
+    const body = G.hunterBody;
+    body.x = this.x; body.y = this.y; body.face = this.face; body.vx = this.vx; body.vy = this.vy; body.prey = bot;
+    body.state = this.sprinting ? 'hunt' : 'roam';
+    body.stunT = this.stunT;
+    body.mouth = Math.max(0, body.mouth - dt * 2.5);
+    body.updateLegs(dt);
+    // its spike traps catch you
+    for (const tr of G.traps) if (tr.armed && dist(tr.x, tr.y, this.x, this.y) < 15) {
+      tr.armed = false; this.stunT = 2.4;
+      Sound.trap(0.6, 0); Sound.growl(0.5, 0); G.shake = Math.max(G.shake, 6);
+      G.fx.burst(14, () => ({ x: tr.x, y: tr.y, vx: rr(-140, 140), vy: rr(-140, 140), life: rr(0.2, 0.5), size: 1.3, col: '#ffd27a', glow: true, shape: 'l', drag: 4 }));
+      G.toast('A spike trap! You are stuck for a moment.', 'warn');
+    }
+    // bite it when you reach it
+    if (bot && bot.alive && this.stunT <= 0 && this.biteCd <= 0 && dist(this.x, this.y, bot.x, bot.y) < this.r + bot.r + 8) {
+      this.biteCd = 0.9; body.mouth = 1; body.swipe = Math.random() < 0.5 ? 0 : 1;
+      Sound.bite(0.7, 0); G.shake = Math.max(G.shake, 6);
+      bot.hurt(HUNT.bite, this.x, this.y);
+      this.stats.bites = (this.stats.bites || 0) + 1;
+    }
+    // smash its walls: hold USE (F / right click / SMASH) at a wall it built
+    if (inp.useHeld && G.target && this.stunT <= 0) {
+      const { tx, ty } = G.target, t = w.get(tx, ty), d = TD[t], i = ty * w.w + tx;
+      if (d.built || t === T.CRATE) {
+        w.hp[i] -= HUNT.dps * (B.breaker > 0 ? 3 : 1) * dt;
+        this.face = Math.atan2(ty * TILE + 16 - this.y, tx * TILE + 16 - this.x);
+        body.breaking = i; body.lunge = Math.max(0, Math.sin(G.time * 11)) * 4;
+        if (this.smashT <= 0) {
+          this.smashT = 0.32; Sound.pound(0.5, 0); G.shake = Math.max(G.shake, 2);
+          const cx = tx * TILE + 16, cy = ty * TILE + 16, a = Math.atan2(this.y - cy, this.x - cx);
+          G.fx.burst(6, () => ({ x: cx + Math.cos(a) * 16, y: cy + Math.sin(a) * 16, vx: Math.cos(a) * rr(40, 140) + rr(-60, 60), vy: Math.sin(a) * rr(40, 140) + rr(-60, 60), vz: rr(40, 100), g: 300, bounce: 0.3, life: rr(0.6, 1.2), size: rr(2, 4), col: d.map, shape: 's', vr: rr(-8, 8), drag: 1.5 }));
+        }
+        if (w.hp[i] <= 0) { G.breakTile(tx, ty, 'hunter'); this.stats.smashed = (this.stats.smashed || 0) + 1; }
+      } else {
+        body.breaking = -1;
+        if (d.solid && this.failCd <= 0) { this.failCd = 1.5; G.toast('Solid rock. You can only smash what it builds.', 'warn'); }
+      }
+    } else { body.breaking = -1; body.lunge = damp(body.lunge, 0, 10, dt); }
+  }
+
   warn(key, cond, text) {
     if (cond && !this.warned[key]) { this.warned[key] = true; G.toast(text, 'warn'); }
     else if (!cond) this.warned[key] = false;
@@ -148,6 +237,8 @@ class Player {
   tryBuild(tg, fresh) {
     const b = BUILDS[this.sel], w = G.world;
     const { tx, ty } = tg;
+    if (b.fix) return this.tryFix(tg, fresh);
+    if (G.campMask && G.campMask[ty * w.w + tx]) return this.fail('The cave man won\'t let you build in his camp', fresh);
     if (b.place === 'bed' && G.bed) return this.fail('You already have a bed. It is on your map.', fresh);
     if (this.H.tier < b.req) return this.fail(`${b.name} needs a stronger hammer`, fresh);
     if (!this.canAfford(b.cost)) return this.fail(`Not enough materials for a ${b.name.toLowerCase()}`, fresh);
@@ -193,8 +284,43 @@ class Player {
     this.face = Math.atan2(cy - this.y, cx - this.x);
   }
 
+  // the wrench: fix one of your walls, or when it is whole, make it tougher
+  tryFix(tg, fresh) {
+    const w = G.world, W = this.W, { tx, ty } = tg;
+    if (!W) return this.fail('You need a wrench to fix walls. Look for one in the caves.', fresh);
+    const t = w.get(tx, ty), d = TD[t], i = ty * w.w + tx;
+    if (!d.built) return this.fail('Aim the wrench at one of your walls', fresh);
+    const cx = tx * TILE + 16, cy = ty * TILE + 16;
+    const turn = () => {
+      this.buildCd = W.cd; this.swing = 1; this.swingTool = 'wrench';
+      this.face = Math.atan2(cy - this.y, cx - this.x);
+      Sound.wrench(); G.noise(cx, cy, 5);
+      G.fx.burst(8, () => ({ x: cx + rr(-10, 10), y: cy + rr(-10, 10), vx: rr(-90, 90), vy: rr(-90, 90), life: rr(0.2, 0.45), size: 1.2, col: '#ffe0a0', glow: true, shape: 'l', drag: 4 }));
+    };
+    if (w.hp[i] < w.maxhp[i] - 0.5) {
+      const was = w.hp[i];
+      w.hp[i] = Math.min(w.maxhp[i], w.hp[i] + w.maxhp[i] * W.rep);
+      turn();
+      G.floats.add(cx, cy - 10, w.hp[i] >= w.maxhp[i] ? 'fixed' : `+${Math.round(((w.hp[i] - was) / w.maxhp[i]) * 100)}%`, '#bfe2ff');
+      return;
+    }
+    if (!W.rf) return this.fail('This wall is fine. A better wrench could make it stronger.', fresh);
+    if (w.rf[i] >= W.rf) return this.fail(w.rf[i] >= 3 ? 'This wall is as strong as it gets' : 'Your wrench can\'t make this wall any stronger', fresh);
+    const cost = REINFORCE[t] || { stone: 2 };
+    if (!this.canAfford(cost)) return this.fail(`Reinforcing it needs ${Object.entries(cost).map(([k, v]) => `${v} ${ITEMS[k].name.toLowerCase()}`).join(' + ')}`, fresh);
+    this.spend(cost);
+    w.rf[i]++; w.maxhp[i] *= 1.5; w.hp[i] = w.maxhp[i]; w.version++;
+    turn(); Sound.build(d.mat);
+    G.floats.add(cx, cy - 10, `reinforced ${'+'.repeat(w.rf[i])}`, '#ffd890');
+    if (!this.warned.tip_rf) { this.warned.tip_rf = true; G.toast('Reinforced: the wall is 50% tougher. A good wrench can do it again.', ''); }
+  }
+
   use(dt, tg) {
     const w = G.world;
+    // 0) squash a spider or bat that is on you
+    for (const c of G.critters) {
+      if (!c.dead && this.bashCd <= 0 && dist(this.x, this.y, c.x, c.y) < 40) { c.kill(); this.bashCd = 0.5; this.swing = 1; this.swingTool = 'hammer'; return; }
+    }
     // 1) bash the monster with your hammer if it is right on you
     const m = G.nearestMonster(this.x, this.y);
     if (m && m.state !== 'dormant' && m.stunT <= 0 && this.bashCd <= 0 && dist(this.x, this.y, m.x, m.y) < 48) {
@@ -211,7 +337,8 @@ class Player {
     }
     const { tx, ty } = tg;
     const t = w.get(tx, ty), d = TD[t];
-    // 2) sleep in your bed
+    // 2) trade with the cave man, sleep in your bed
+    if (G.nearKeeper()) { if (Input.usePressed) G.openShop(); return; }
     if (G.nearBed(tg)) { if (Input.usePressed) G.trySleep(); return; }
     // 3) drink
     if (t === T.WATER || w.tileAt(this.x, this.y) === T.WATER) {
@@ -244,7 +371,7 @@ class Player {
     }
     const idx = ty * w.w + tx;
     if (this.mineIdx !== idx) { this.mineIdx = idx; this.mineProg = 0; }
-    this.mineProg += 50 * P.power * dt;
+    this.mineProg += 50 * P.power * dt * (G.mode.pBreak || 1);
     if (this.useCd <= 0) {
       this.useCd = 0.3; this.swing = 1; this.swingTool = 'pick';
       Sound.mine(d.mat);
@@ -296,7 +423,7 @@ class Player {
 
   hurt(dmg, sx, sy, cause) {
     if (!this.alive || this.invuln > 0) return;
-    if (G.sleep) G.wake('attack'); // woken by it
+    if (G.sleep) G.wake(cause === 'monster' ? 'attack' : 'bite'); // woken by it
     // the saint's idol takes the killing blow instead of you, once
     if (this.hp - dmg <= 0 && this.relics.has('idol')) {
       this.relics.delete('idol');
@@ -330,6 +457,7 @@ class Player {
   }
 
   draw(ctx) {
+    if (this.hunter) { G.hunterBody.draw(ctx); return; }
     const t = G.time;
     ctx.save();
     ctx.translate(this.x, this.y);
@@ -360,7 +488,11 @@ class Player {
       const ang = lerp(1.3, -0.5, easeOut(1 - this.swing));
       ctx.save(); ctx.translate(rArmX + 2, rArmY); ctx.rotate(ang);
       ctx.strokeStyle = '#6b4a2a'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(14, 0); ctx.stroke();
-      if (this.swingTool === 'hammer') {
+      if (this.swingTool === 'wrench') {
+        ctx.strokeStyle = { wrench: '#8a7a68', ironwrench: '#c0c8d0', masterwrench: '#e8c860' }[this.wrench] || '#c0c8d0'; ctx.lineWidth = 2.6;
+        ctx.beginPath(); ctx.moveTo(4, 0); ctx.lineTo(14, 0); ctx.stroke();
+        ctx.lineWidth = 2.2; ctx.beginPath(); ctx.arc(16, 0, 3.2, 0.7, TAU - 0.7); ctx.stroke();
+      } else if (this.swingTool === 'hammer') {
         const hc = { mallet: '#9a6a3a', stonehammer: '#8f8a82', bonehammer: '#e4d8bc', warhammer: '#b8c0c8', obsidianmaul: '#2a1e3a', runehammer: '#4a3f66', titanhammer: '#d8b860' }[this.hammer] || '#8f8a82';
         ctx.fillStyle = hc; ctx.fillRect(12, -4.5, 5, 9);
         if (this.hammer === 'runehammer' || this.hammer === 'obsidianmaul') { ctx.fillStyle = '#c8a0ff'; ctx.fillRect(13.5, -2, 2, 4); }
@@ -413,16 +545,19 @@ class Monster {
     // The cave's own rock stops it: it can only smash what you built (and crates).
     this.costFn = (i) => {
       const t = G.world.t[i], d = TD[t];
+      if (G.campMask && G.campMask[i]) return Infinity; // it never sets foot in the cave man's camp
       if (!d.solid) return t === T.WATER ? 1.4 : 1;
       if (!this.canBreak(t)) return Infinity;
       return 1 + (G.world.hp[i] / this.dps()) * 3.6;
     };
   }
   minutes() { return Math.max(0, G.time - 25) / 60; }
-  dps() { return 30 + this.minutes() * 5; }
+  dps() { return (30 + this.minutes() * 5) * (G.mode.mBreak || 1); }
   canBreak(t) { return !!(TD[t].built || t === T.CRATE); }
   // never aim inside solid rock: move the target to the nearest open floor
   snapTarget() {
+    // a target in the camp moves to just outside it, on the side it is coming from: it prowls at the edge of the firelight
+    if (G.inCamp(this.target.x, this.target.y, TILE)) { const o = G.campEdge(this.x, this.y); this.target.x = o.x; this.target.y = o.y; }
     const w = G.world, tx = Math.floor(this.target.x / TILE), ty = Math.floor(this.target.y / TILE);
     if (!w.solid(tx, ty) || this.canBreak(w.get(tx, ty))) return;
     for (let r = 1; r <= 4; r++) for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) {
@@ -528,6 +663,7 @@ class Monster {
     sp += Math.min(42, this.minutes() * 5);
     if (this.rage > 0) sp *= 1.2;
     sp *= 1 + this.crawl * 0.1; // scuttling on all fours
+    sp *= G.mode.mSpeed || 1;
     if (w.tileAt(this.x, this.y) === T.WATER) sp *= 0.75;
     for (const tc of G.torches) if (dist(tc.x, tc.y, this.x, this.y) < (tc.big ? 170 : 115)) { sp *= tc.big ? 0.45 : 0.6; break; }
     this.speedNow = sp;
@@ -535,7 +671,7 @@ class Monster {
     // ---- steering ----
     let dx = 0, dy = 0;
     this.breaking = -1;
-    const direct = this.state === 'hunt' && this.sees && pd < 8 * TILE && this.directBlock <= 0 && this.clearPath(p.x, p.y);
+    const direct = this.state === 'hunt' && this.sees && pd < 8 * TILE && this.directBlock <= 0 && !G.inCamp(p.x, p.y, TILE) && this.clearPath(p.x, p.y);
     if (direct) { dx = p.x - this.x; dy = p.y - this.y; }
     else {
       this.snapTarget();
@@ -589,6 +725,7 @@ class Monster {
     this.vx = damp(this.vx, tvx, 7, dt); this.vy = damp(this.vy, tvy, 7, dt);
     const ox = this.x, oy = this.y;
     w.moveCircle(this, this.vx * dt, this.vy * dt);
+    if (G.inCamp(this.x, this.y, this.r)) { this.x = ox; this.y = oy; this.vx *= 0.3; this.vy *= 0.3; } // the firelight stops it dead
     const moved = Math.hypot(this.x - ox, this.y - oy);
     if (direct && moved < sp * dt * 0.25) { this.stuckT += dt; if (this.stuckT > 0.4) { this.directBlock = 1.5; this.stuckT = 0; } } else this.stuckT = 0;
     if (dl > 0.5) this.face += angDiff(this.face, Math.atan2(dy, dx)) * Math.min(1, dt * 7);
@@ -616,7 +753,7 @@ class Monster {
     } else this.lunge = damp(this.lunge, 0, 10, dt);
 
     // ---- attack ----
-    if (p.alive && pd < this.r + p.r + 5) {
+    if (p.alive && pd < this.r + p.r + 5 && !G.inCamp(p.x, p.y)) {
       if (this.attackCd <= 0) {
         this.attackCd = 1.0; this.mouth = 1; this.swipe = Math.random() < 0.5 ? 0 : 1;
         const v = this.audio();
@@ -721,7 +858,7 @@ class Monster {
     const rad = 10 + Math.min(10, G.time / 30);
     for (let k = 0; k < 40; k++) {
       const tx = ptx + ri(-rad, rad), ty = pty + ri(-rad, rad);
-      if (!w.inb(tx, ty) || TD[w.get(tx, ty)].solid) continue;
+      if (!w.inb(tx, ty) || TD[w.get(tx, ty)].solid || (G.campMask && G.campMask[ty * w.w + tx])) continue;
       if (Math.hypot(tx - ptx, ty - pty) < 4) continue;
       this.target.x = tx * TILE + 16; this.target.y = ty * TILE + 16;
       return;
@@ -953,4 +1090,268 @@ class Monster {
     }
     ctx.globalCompositeOperation = 'source-over';
   }
+}
+
+// ---------- hard mode: spiders in old webs and vampire bats, both scared of fire ----------
+class Critter {
+  constructor(kind, x, y) {
+    this.kind = kind; this.x = this.hx = x; this.y = this.hy = y;
+    this.r = kind === 'bat' ? 5 : 6; this.vx = 0; this.vy = 0; this.face = Math.random() * TAU;
+    this.state = 'home'; this.t = 0; this.cd = 0; this.seed = Math.random() * 100; this.dead = false; this.flap = 0; this.walk = 0;
+  }
+  // a torch, brazier, flare or the camp close by: they won't stay near fire
+  fire(x, y) {
+    for (const tc of G.torches) if (dist(tc.x, tc.y, x, y) < (tc.big ? 200 : 140)) return tc;
+    for (const f of G.flares) if (f.t < f.life && dist(f.x, f.y, x, y) < 220) return f;
+    return null;
+  }
+  update(dt) {
+    const p = G.player, w = G.world, bat = this.kind === 'bat';
+    this.t += dt; this.cd -= dt; this.flap += dt * (bat && this.state !== 'home' ? 24 : 3);
+    const pd = dist(this.x, this.y, p.x, p.y);
+    if (this.state === 'home' && pd > 24 * TILE) return; // far from you, it waits
+    const pan = clamp((this.x - p.x) / (9 * TILE), -1, 1), vol = clamp(1 - pd / (14 * TILE), 0, 1);
+    const fire = this.fire(this.x, this.y);
+    if (fire && this.state !== 'flee') {
+      this.state = 'flee'; this.t = 0; this.fx = fire.x; this.fy = fire.y;
+      if (vol > 0.05) (bat ? Sound.squeak : Sound.hiss)(vol, pan);
+    }
+    let tx = this.x, ty = this.y, sp = 0;
+    if (this.state === 'home') {
+      const range = (bat ? 5.5 : 4) * TILE;
+      if (p.alive && pd < range && !this.fire(p.x, p.y) && !G.inCamp(p.x, p.y) && w.los(this.x, this.y, p.x, p.y)) {
+        this.state = 'attack'; this.t = 0;
+        (bat ? Sound.squeak : Sound.hiss)(Math.max(0.4, vol), pan);
+        if (!p.warned['crit_' + this.kind]) { p.warned['crit_' + this.kind] = true; G.toast(bat ? 'Vampire bats! Get near a fire or swat them (F).' : 'A spider! Swat it (F), or get near a fire.', 'warn'); }
+      } else if (bat) { tx = this.hx + Math.cos(this.t * 0.7 + this.seed) * 3; ty = this.hy + Math.sin(this.t * 0.9 + this.seed) * 3; sp = 10; }
+    }
+    if (this.state === 'attack') {
+      if (!p.alive || pd > 10 * TILE || this.t > (bat ? 7 : 14) || this.fire(p.x, p.y) || G.inCamp(p.x, p.y)) { this.state = 'back'; this.t = 0; }
+      else {
+        if (bat) { const a = this.t * 5 + this.seed; tx = p.x + Math.cos(a) * 20; ty = p.y + Math.sin(a * 1.3) * 20; sp = 205; if (Math.random() < dt * 2) Sound.squeak(vol * 0.7, pan); }
+        else { tx = p.x; ty = p.y; sp = 150; }
+        if (pd < this.r + p.r + 5 && this.cd <= 0) {
+          this.cd = bat ? 1.3 : 1.1;
+          p.hurt(bat ? 4 : 7, this.x, this.y, 'bite');
+          if (bat) p.thirst = Math.max(0, p.thirst - 3); // it drinks from you
+        }
+      }
+    }
+    if (this.state === 'flee') {
+      tx = this.x + (this.x - this.fx); ty = this.y + (this.y - this.fy); sp = bat ? 220 : 170;
+      if (this.t > 1.6) { this.state = 'back'; this.t = 0; }
+    }
+    if (this.state === 'back') {
+      tx = this.hx; ty = this.hy; sp = bat ? 150 : 90;
+      if (dist(this.x, this.y, this.hx, this.hy) < 6 || this.t > 18) { if (this.t > 18) { this.x = this.hx; this.y = this.hy; } this.state = 'home'; this.vx = this.vy = 0; }
+    }
+    let dx = tx - this.x, dy = ty - this.y;
+    const dl = Math.hypot(dx, dy);
+    if (bat && sp > 20) { dx += Math.sin(this.t * 13 + this.seed) * dl * 0.4; dy += Math.cos(this.t * 11 + this.seed) * dl * 0.4; }
+    const dn = Math.hypot(dx, dy);
+    const vx = dn > 2 ? (dx / dn) * sp : 0, vy = dn > 2 ? (dy / dn) * sp : 0;
+    this.vx = damp(this.vx, vx, bat ? 5 : 9, dt); this.vy = damp(this.vy, vy, bat ? 5 : 9, dt);
+    const ox = this.x, oy = this.y;
+    w.moveCircle(this, this.vx * dt, this.vy * dt);
+    if (G.inCamp(this.x, this.y)) { this.x = ox; this.y = oy; }
+    const s = Math.hypot(this.vx, this.vy);
+    if (s > 15) this.face += angDiff(this.face, Math.atan2(this.vy, this.vx)) * Math.min(1, dt * 10);
+    this.walk += s * dt * 0.4;
+  }
+  kill() {
+    if (this.dead) return;
+    this.dead = true;
+    const bat = this.kind === 'bat';
+    Sound.bash(); (bat ? Sound.squeak : Sound.hiss)(0.6, 0);
+    G.fx.burst(14, () => ({ x: this.x, y: this.y, vx: rr(-90, 90), vy: rr(-90, 90), vz: rr(20, 70), g: 260, life: rr(0.4, 0.9), size: rr(1.2, 2.4), col: bat ? '#3a2a30' : '#2a3a1a', drag: 2, decal: Math.random() < 0.3 ? 'blood' : null }));
+    G.floats.add(this.x, this.y - 10, bat ? 'swatted' : 'squashed', '#e8dccb');
+    if (!bat && Math.random() < 0.35) G.spawnPickup('silk', 1, this.x, this.y, true);
+  }
+  draw(ctx) {
+    const bat = this.kind === 'bat';
+    ctx.save(); ctx.translate(this.x, this.y); ctx.scale(1.35, 1.35);
+    ctx.fillStyle = 'rgba(0,0,0,0.4)'; ctx.beginPath(); ctx.ellipse(1, bat ? 7 : 2, bat ? 5 : 7, bat ? 2 : 5, 0, 0, TAU); ctx.fill();
+    ctx.rotate(this.face);
+    if (bat) {
+      const open = this.state === 'home' ? 0.25 : Math.abs(Math.sin(this.flap)), span = 3 + open * 10;
+      ctx.fillStyle = '#231a20';
+      for (const s of [-1, 1]) {
+        ctx.beginPath(); ctx.moveTo(1, s * 1.5); ctx.lineTo(-1, s * span); ctx.lineTo(-4, s * (span - 2)); ctx.lineTo(-5, s * (span * 0.55)); ctx.lineTo(-6, s * 2); ctx.closePath(); ctx.fill();
+      }
+      ctx.fillStyle = '#3a2a32'; ctx.beginPath(); ctx.ellipse(-1, 0, 4, 2.6, 0, 0, TAU); ctx.fill();
+      ctx.beginPath(); ctx.moveTo(2.5, -1.8); ctx.lineTo(4, -3); ctx.lineTo(3.6, -0.6); ctx.moveTo(2.5, 1.8); ctx.lineTo(4, 3); ctx.lineTo(3.6, 0.6); ctx.fill();
+    } else {
+      ctx.strokeStyle = '#141010'; ctx.lineWidth = 1.1;
+      for (let k = 0; k < 4; k++) for (const s of [-1, 1]) {
+        const wig = Math.sin(this.walk * 2 + k * 1.7 + (s > 0 ? Math.PI : 0)) * 1.8, bx = 2 - k * 1.6;
+        ctx.beginPath(); ctx.moveTo(bx, s * 1.5); ctx.lineTo(bx + 3 - k * 1.4 + wig, s * 6); ctx.lineTo(bx + 4.5 - k * 2.6 + wig, s * 9.5); ctx.stroke();
+      }
+      ctx.fillStyle = '#231c18'; ctx.beginPath(); ctx.ellipse(-4, 0, 5, 4, 0, 0, TAU); ctx.fill();
+      ctx.fillStyle = '#7a1510'; ctx.beginPath(); ctx.moveTo(-6, -1.6); ctx.lineTo(-2.5, 0); ctx.lineTo(-6, 1.6); ctx.lineTo(-4.4, 0); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = '#2e2622'; ctx.beginPath(); ctx.ellipse(2, 0, 3, 2.6, 0, 0, TAU); ctx.fill();
+    }
+    ctx.restore();
+  }
+  // tiny red eyes catch the light
+  drawEyes(ctx) {
+    const c = Math.cos(this.face), s = Math.sin(this.face), f = this.kind === 'bat' ? 3 : 4;
+    ctx.fillStyle = this.state === 'home' ? 'rgba(255,60,40,0.45)' : 'rgba(255,70,50,0.95)';
+    for (const k of [-1, 1]) { ctx.beginPath(); ctx.arc(this.x + c * f - s * k * 1.1, this.y + s * f + c * k * 1.1, 0.7, 0, TAU); ctx.fill(); }
+  }
+}
+
+// ---------- reverse mode: the survivor you hunt ----------
+// It plans where to go by comparing how fast it and you can reach each cavern, runs, walls off corridors
+// behind itself, leaves spike traps, and hits you with its hammer when you get too close.
+class Bot {
+  constructor(x, y) {
+    this.x = x; this.y = y; this.r = 9.5; this.passDoors = true;
+    this.vx = 0; this.vy = 0; this.kx = 0; this.ky = 0; this.face = -Math.PI / 2;
+    this.hp = 100; this.stam = 100; this.exhausted = false; this.sprinting = false; this.alive = true;
+    this.walk = 0; this.stepD = 0; this.swing = 0; this.swingTool = 'hammer'; this.hammer = 'stonehammer'; this.pick = 'rustypick'; this.hurtT = 0;
+    this.suit = ['#3d5a6e', '#203240', '#30485a'];
+    this.goal = null; this.goalRoom = null; this.think = 0; this.pathVer = -1;
+    this.path = new FlowField(G.world); this.ff = new FlowField(G.world);
+    this.buildCd = 2; this.trapCd = 6; this.bashCd = 3; this.seenT = -99; this.supplyT = 0;
+    this.walls = 12; this.traps = 3;
+    // how many other caverns lie close to each cavern: dead ends get cornered, hubs have ways out
+    for (const r of G.gen.rooms) {
+      if (r.hub !== undefined) continue;
+      this.ff.compute(r.cx, r.cy, (i) => this.passCost(i), -1, 30);
+      r.hub = G.gen.rooms.filter((o) => o !== r && this.ff.cost[o.cy * G.world.w + o.cx] < Infinity).length;
+    }
+  }
+  passCost(i) { const d = TD[G.world.t[i]]; return d.solid ? (d.door ? 1 : Infinity) : G.world.t[i] === T.WATER ? 1.5 : 1; }
+  plan() {
+    const w = G.world, W = w.w, h = G.player, rooms = G.gen.rooms;
+    const bi = Math.floor(this.y / TILE) * W + Math.floor(this.x / TILE);
+    // how long you would take to reach each cavern (its walls only slow you down)...
+    const hcost = (i) => { const d = TD[w.t[i]]; if (!d.solid) return 1; if (d.built || w.t[i] === T.CRATE) return 1 + w.hp[i] / 41; return Infinity; };
+    this.ff.compute(Math.floor(h.x / TILE), Math.floor(h.y / TILE), hcost, -1, 180);
+    const hC = rooms.map((r) => Math.min(this.ff.cost[r.cy * W + r.cx], 180));
+    this.hDist = Math.min(this.ff.cost[bi], 180); // how far you are from it, walking
+    // ...against how long it takes itself
+    this.ff.compute(Math.floor(this.x / TILE), Math.floor(this.y / TILE), (i) => this.passCost(i), -1, 150);
+    let best = null, bs = -Infinity, alt = null, as = -Infinity;
+    for (let k = 0; k < rooms.length; k++) {
+      // cornered: nowhere it gets to first, so at least the place that keeps it furthest ahead of you
+      const bc0 = this.ff.cost[rooms[k].cy * W + rooms[k].cx];
+      if (bc0 < Infinity && bc0 > 1.5 && hC[k] - bc0 > as) { as = hC[k] - bc0; alt = rooms[k]; }
+      const r = rooms[k], bc = this.ff.cost[r.cy * W + r.cx];
+      // only places it reaches well before you do; of those, the one furthest from you, without running needlessly far
+      if (!(bc < Infinity) || (hC[k] - bc < 8 && bc > 1.5)) continue;
+      const s = hC[k] - bc * 0.35 + Math.min(r.hub, 5) * 12 - (r.hub <= 1 ? 25 : 0) + (r === this.goalRoom ? 6 : 0) + Math.random() * 2;
+      if (s > bs) { bs = s; best = r; }
+    }
+    if (!best || (this.hDist < 12 && best === this.goalRoom && dist(this.x, this.y, best.cx * TILE + 16, best.cy * TILE + 16) < 2 * TILE && alt)) best = alt || best;
+    if (best && best !== this.goalRoom) { this.goalRoom = best; this.goal = { x: best.cx, y: best.cy }; this.pathVer = -1; }
+    void bi;
+  }
+  hurt(dmg, sx, sy) {
+    if (!this.alive) return;
+    this.hp -= dmg; this.hurtT = 0.35; this.think = 0;
+    const a = Math.atan2(this.y - sy, this.x - sx);
+    this.kx += Math.cos(a) * 380; this.ky += Math.sin(a) * 380;
+    this.stam = Math.max(this.stam, 60); this.exhausted = false;
+    Sound.hurt(); G.flash = Math.max(G.flash, 0.25);
+    G.fx.burst(18, () => ({ x: this.x, y: this.y, vx: Math.cos(a) * rr(40, 170) + rr(-60, 60), vy: Math.sin(a) * rr(40, 170) + rr(-60, 60), vz: rr(20, 80), g: 260, life: rr(0.4, 0.8), size: rr(1.5, 3), col: '#7a0c0a', drag: 2, decal: Math.random() < 0.4 ? 'blood' : null }));
+    if (this.hp <= 0) { this.hp = 0; this.alive = false; G.addDecal('blood', this.x, this.y, 40, Math.random() * TAU, 1); G.huntEnd(true); }
+    else G.toast(this.hp > 50 ? 'You got it! It is bleeding.' : 'It is badly hurt. Finish it!', 'gold');
+  }
+  update(dt) {
+    if (!this.alive) return;
+    const w = G.world, W = w.w, h = G.player;
+    const hd = dist(this.x, this.y, h.x, h.y);
+    const sees = hd < 13 * TILE && w.los(this.x, this.y, h.x, h.y);
+    // it hears you coming long before it sees you
+    if (sees || (this.hDist || 999) < 30) this.seenT = G.time;
+    const chased = G.time - this.seenT < 3;
+    this.think -= dt; this.buildCd -= dt; this.trapCd -= dt; this.bashCd -= dt; this.hurtT -= dt; this.supplyT += dt;
+    this.swing = Math.max(0, this.swing - dt * 3.6);
+    if (this.supplyT > 12) { this.supplyT = 0; this.walls = Math.min(12, this.walls + 1); if (this.traps < 3 && Math.random() < 0.4) this.traps++; }
+    if (this.think <= 0) { this.think = chased ? 0.8 : 1.4; this.plan(); }
+    // a route to its goal, redone when the cave changes
+    if (this.goal && (this.pathVer !== w.version || this.path.target !== this.goal.y * W + this.goal.x)) {
+      this.path.compute(this.goal.x, this.goal.y, (i) => this.passCost(i), Math.floor(this.y / TILE) * W + Math.floor(this.x / TILE));
+      this.pathVer = w.version;
+    }
+    // follow the route downhill
+    let dx = 0, dy = 0;
+    const mx = Math.floor(this.x / TILE), my = Math.floor(this.y / TILE), c = this.path.cost, i = my * W + mx;
+    if (this.goal && !(mx === this.goal.x && my === this.goal.y)) {
+      let best = -1, bc = c[i] < Infinity ? c[i] : Infinity;
+      for (let oy = -1; oy <= 1; oy++) for (let ox = -1; ox <= 1; ox++) {
+        if (!ox && !oy) continue;
+        const nx = mx + ox, ny = my + oy;
+        if (!w.inb(nx, ny)) continue;
+        const j = ny * W + nx;
+        if (!(c[j] < Infinity) || this.passCost(j) === Infinity) continue;
+        let mul = 1;
+        if (ox && oy) { if (w.solid(mx + ox, my) || w.solid(mx, my + oy)) continue; mul = 1.4142; }
+        const sc = c[j] + this.passCost(j) * mul;
+        if (sc <= bc + 1e-6 || bc === Infinity) { bc = sc; best = j; }
+      }
+      if (best >= 0) { dx = (best % W) * TILE + 16 - this.x; dy = ((best / W) | 0) * TILE + 16 - this.y; }
+      else { dx = this.goal.x * TILE + 16 - this.x; dy = this.goal.y * TILE + 16 - this.y; }
+    }
+    // run when it is being chased
+    if (this.exhausted && this.stam > 40) this.exhausted = false;
+    const dl = Math.hypot(dx, dy);
+    this.sprinting = chased && dl > 1 && !this.exhausted && this.stam > 0;
+    const sp = this.sprinting ? 255 : 120;
+    if (this.sprinting) { this.stam -= 12 * dt; if (this.stam <= 0) { this.stam = 0; this.exhausted = true; } }
+    else this.stam = Math.min(100, this.stam + 12 * dt);
+    const tvx = dl > 1 ? (dx / dl) * sp : 0, tvy = dl > 1 ? (dy / dl) * sp : 0;
+    this.vx = damp(this.vx, tvx, 12, dt); this.vy = damp(this.vy, tvy, 12, dt);
+    this.kx = damp(this.kx, 0, 7, dt); this.ky = damp(this.ky, 0, 7, dt);
+    w.moveCircle(this, (this.vx + this.kx) * dt, (this.vy + this.ky) * dt);
+    const face = sees && hd < 4 * TILE ? Math.atan2(h.y - this.y, h.x - this.x) : dl > 1 ? Math.atan2(dy, dx) : null;
+    if (face !== null) this.face += angDiff(this.face, face) * Math.min(1, dt * 12);
+    if (!chased && G.time - this.seenT > 5) this.hp = Math.min(100, this.hp + 2.5 * dt);
+    // footsteps you can hear
+    const speed = Math.hypot(this.vx, this.vy);
+    if (speed > 25) {
+      this.walk += speed * dt * 0.075; this.stepD -= speed * dt;
+      if (this.stepD <= 0) {
+        this.stepD = this.sprinting ? 40 : 34;
+        const v = Math.pow(clamp(1 - hd / (16 * TILE), 0, 1), 1.5);
+        if (v > 0.02) Sound.step(v * (this.sprinting ? 0.35 : 0.18), clamp((this.x - h.x) / (9 * TILE), -1, 1), w.tileAt(this.x, this.y) === T.WATER);
+      }
+    }
+    // in a corridor = rock on both sides across the way it is going
+    const across = Math.abs(dx) > Math.abs(dy) ? [[0, 1], [0, -1]] : [[1, 0], [-1, 0]];
+    const corridor = across.every(([ax, ay]) => w.solid(mx + ax, my + ay));
+    // wall off the corridor behind it
+    if ((sees || this.hDist < 9) && hd < 10 * TILE && hd > 1.6 * TILE && this.buildCd <= 0 && this.walls > 0) {
+      const a = Math.atan2(h.y - this.y, h.x - this.x);
+      const opts = [[1, 0], [-1, 0], [0, 1], [0, -1]].sort((p, q) => -(p[0] * Math.cos(a) + p[1] * Math.sin(a)) + (q[0] * Math.cos(a) + q[1] * Math.sin(a)));
+      for (const [ox, oy] of opts.slice(0, 2)) {
+        const tx = mx + ox, ty = my + oy;
+        const side = ox ? [[0, 1], [0, -1]] : [[1, 0], [-1, 0]];
+        if (w.get(tx, ty) !== T.FLOOR || G.objectAt(tx, ty) || !side.every(([sx, sy]) => w.solid(tx + sx, ty + sy))) continue;
+        if (w.circleHitsTile(this.x, this.y, this.r + 1, tx, ty) || w.circleHitsTile(h.x, h.y, h.r + 2, tx, ty)) continue;
+        w.setTile(tx, ty, Math.random() < 0.6 ? T.W_STONE : T.W_WOOD, 1.35);
+        this.walls--; this.buildCd = 2.4; this.swing = 1; this.swingTool = 'hammer';
+        Sound.build('stone');
+        G.fx.burst(10, () => ({ x: tx * TILE + 16 + rr(-14, 14), y: ty * TILE + 16 + rr(-14, 14), vx: rr(-30, 30), vy: rr(-30, 30), life: rr(0.6, 1.2), size: rr(3, 5), size2: rr(8, 12), col: '#7a6e62', alpha: 0.35, drag: 2.5 }));
+        break;
+      }
+      if (this.buildCd <= 0) this.buildCd = 0.3;
+    }
+    // a spike trap in a narrow spot
+    if (chased && corridor && this.trapCd <= 0 && this.traps > 0 && hd > 2.5 * TILE && !G.objectAt(mx, my)) {
+      G.traps.push({ x: mx * TILE + 16, y: my * TILE + 16, armed: true });
+      this.traps--; this.trapCd = 9; Sound.build('metal');
+    }
+    // too close: it swings its hammer at you
+    if (hd < 46 && this.bashCd <= 0 && h.stunT <= 0) {
+      const a = Math.atan2(h.y - this.y, h.x - this.x);
+      h.stunT = 1.2; h.kx += Math.cos(a) * 320; h.ky += Math.sin(a) * 320;
+      this.bashCd = 6.5; this.swing = 1; this.swingTool = 'hammer';
+      Sound.bash(); G.shake = Math.max(G.shake, 8);
+      G.fx.burst(14, () => ({ x: h.x, y: h.y, vx: rr(-150, 150), vy: rr(-150, 150), life: rr(0.2, 0.5), size: 1.4, col: '#ffd27a', glow: true, shape: 'l', drag: 4 }));
+      G.toast('It smashed you with its hammer!', 'warn');
+    }
+  }
+  draw(ctx) { Player.prototype.draw.call(this, ctx); }
 }

@@ -20,7 +20,7 @@ const Input = {
       if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'Tab'].includes(e.code)) e.preventDefault();
       if (e.repeat) { K.add(e.code); return; }
       K.add(e.code);
-      const map = { KeyQ: 'prev', KeyE: 'next', KeyR: 'eat', KeyT: 'drink', KeyH: 'heal', KeyG: 'flare', KeyM: 'map', Escape: 'pause', KeyP: 'pause', KeyZ: 'toolH', KeyX: 'toolP', Digit0: 'sel9', Minus: 'sel10', Equal: 'sel11', KeyB: 'sel12' };
+      const map = { KeyQ: 'prev', KeyE: 'next', KeyR: 'eat', KeyT: 'drink', KeyH: 'heal', KeyG: 'flare', KeyM: 'map', Escape: 'pause', KeyP: 'pause', KeyZ: 'toolH', KeyX: 'toolP', Digit0: 'sel9', Minus: 'sel10', Equal: 'sel11', KeyB: 'sel12', KeyV: 'sel13', Tab: 'builds' };
       if (map[e.code]) this.actions.push(map[e.code]);
       const d = /^Digit([1-9])$/.exec(e.code);
       if (d) this.actions.push('sel' + (d[1] - 1));

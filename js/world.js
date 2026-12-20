@@ -9,6 +9,7 @@ class World {
     this.maxhp = new Float32Array(N);
     this.v = new Uint8Array(N);          // texture variant
     this.explored = new Uint8Array(N);
+    this.rf = new Uint8Array(N);         // how many times a wall was reinforced with a wrench
     this.version = 0;                    // bumps on any tile change (lights re-cast)
     this.onChange = null;
     for (let i = 0; i < N; i++) this.v[i] = (Math.random() * VARIANTS) | 0;
@@ -22,6 +23,7 @@ class World {
     const i = y * this.w + x;
     this.t[i] = t;
     this.hp[i] = this.maxhp[i] = (TD[t].hp || 0) * hpMult;
+    this.rf[i] = 0;
     this.version++;
     if (this.onChange) this.onChange(x, y, i);
   }
@@ -118,7 +120,8 @@ class FlowField {
     this.hc = new Float64Array(N * 8);
     this.target = -1;
   }
-  compute(tx, ty, tileCost, stopAt = -1) {
+  // maxCost: stop once everything that close is settled (further tiles stay Infinity)
+  compute(tx, ty, tileCost, stopAt = -1, maxCost = Infinity) {
     const w = this.world, W = w.w, H = w.h, cost = this.cost, hi = this.hi, hc = this.hc;
     cost.fill(Infinity);
     const done = this.done; done.fill(0);
@@ -160,7 +163,7 @@ class FlowField {
     this.settled = 0;
     while (n > 0) {
       const f0 = hc[0];
-      if (f0 > limit) break;
+      if (f0 > limit || f0 > maxCost) break;
       const i = pop();
       if (done[i]) continue;
       const c0 = cost[i];
@@ -388,5 +391,23 @@ function generateCave(seed, size = CAVE_SIZE) {
   const open = [];
   for (let i = 0; i < W * H; i++) if (bfs[i] >= 0 && w.t[i] === T.FLOOR) open.push(i);
 
-  return { world: w, spawn: { x: spx, y: spy }, rooms: roomInfo, deadEnds: dead, bfs, open, rng };
+  // the cave man's camp: a cavern about a minute's walk from the start, cleared into a round open space
+  let camp = null, cbest = Infinity;
+  for (const r of roomInfo) {
+    if (r.d < 30 || r.cx < 14 || r.cy < 14 || r.cx > W - 14 || r.cy > H - 14) continue;
+    const s = Math.abs(r.d - 55) - r.r * 2;
+    if (s < cbest) { cbest = s; camp = r; }
+  }
+  if (camp) {
+    camp.camp = true;
+    const R = CAMP.r + 0.6;
+    for (let dy = -6; dy <= 6; dy++) for (let dx = -6; dx <= 6; dx++) {
+      const x = camp.cx + dx, y = camp.cy + dy, j = y * W + x;
+      if (Math.hypot(dx, dy) >= R || x < M || y < M || x >= W - M || y >= H - M) continue;
+      w.t[j] = T.FLOOR; w.hp[j] = w.maxhp[j] = 0;
+      if (bfs[j] < 0) bfs[j] = camp.d + Math.round(Math.hypot(dx, dy));
+    }
+    camp = { x: camp.cx, y: camp.cy, d: camp.d };
+  }
+  return { world: w, spawn: { x: spx, y: spy }, rooms: roomInfo, deadEnds: dead, bfs, open, rng, camp };
 }

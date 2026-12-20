@@ -50,6 +50,14 @@ button{font:inherit;color:inherit;cursor:pointer;touch-action:none}
 #clock{position:absolute;left:50%;top:calc(10px + var(--safeT));transform:translateX(-50%);
   font:600 20px/1 Georgia,"Times New Roman",serif;letter-spacing:.06em;color:#d9cbb5;text-shadow:0 2px 6px #000;text-align:center}
 #clock .day{display:block;margin-top:3px;font:600 11px/1 system-ui,sans-serif;letter-spacing:.14em;text-transform:uppercase;color:#a8c4dc}
+#clock .day.wake{color:#e0675b}
+#clock .day.camp{color:#ffc060}
+.bar.dry .track{border-color:#ffb040;box-shadow:0 0 8px rgba(255,160,40,.6)}
+#gear .buff{height:26px;padding:0 9px;border-radius:5px;display:flex;align-items:center;gap:6px;font-size:12.5px;color:#ffd0b0;
+  background:rgba(70,10,6,.7);border:1px solid rgba(255,90,60,.55);text-shadow:0 1px 2px #000}
+#gear .buff b{color:#fff}
+/* reverse mode: you are the monster, so no food, water, builds or items */
+body.reverse #keyHint,body.reverse #barFood,body.reverse #barWater,body.reverse #hotbar,body.reverse #consum,body.reverse #tBuild{display:none!important}
 
 #topRight{position:absolute;right:calc(12px + var(--safeR));top:calc(10px + var(--safeT));display:flex;flex-direction:column;align-items:flex-end;gap:6px}
 #minimap{width:120px;height:120px;border-radius:6px;border:1px solid var(--line);background:rgba(0,0,0,.6);image-rendering:pixelated}
@@ -65,8 +73,8 @@ button{font:inherit;color:inherit;cursor:pointer;touch-action:none}
 .toast.out{opacity:0}
 @keyframes tin{from{opacity:0;transform:translateY(-6px)}}
 
-#consum{position:absolute;left:50%;top:calc(40px + var(--safeT));transform:translateX(-50%);display:flex;gap:6px;margin-top:0}
-#toasts{top:calc(92px + var(--safeT))}
+#consum{position:absolute;left:50%;top:calc(54px + var(--safeT));transform:translateX(-50%);display:flex;gap:6px;margin-top:0}
+#toasts{top:calc(106px + var(--safeT))}
 .cs{pointer-events:auto;position:relative;width:46px;height:46px;border-radius:6px;border:1px solid var(--line);background:rgba(0,0,0,.6);display:grid;place-items:center;padding:0}
 .cs img{width:34px;height:34px;pointer-events:none}
 .cs .n{position:absolute;right:3px;bottom:1px;font-size:12px;font-weight:700;text-shadow:0 1px 2px #000}
@@ -74,7 +82,24 @@ button{font:inherit;color:inherit;cursor:pointer;touch-action:none}
 .cs:active{transform:scale(.94)}
 
 #hotbar{position:absolute;left:50%;bottom:calc(14px + var(--safeB));transform:translateX(-50%)}
-#hotbar .slots{display:flex;gap:6px;max-width:calc(100vw - 24px);overflow-x:auto;overscroll-behavior:contain;scrollbar-width:none;
+/* folded: one button with the chosen build; open: every build in a grid above it */
+#hotbar .cur{pointer-events:auto;display:flex;align-items:center;gap:8px;height:52px;padding:4px 12px 4px 6px;border-radius:9px;
+  border:1px solid rgba(224,160,80,.6);background:rgba(18,12,8,.8);box-shadow:0 3px 14px rgba(0,0,0,.55);color:inherit}
+#hotbar .cur>img{width:40px;height:40px;pointer-events:none}
+#hotbar .cur.lock>img{opacity:.35;filter:grayscale(1)}
+#hotbar .cur .ct{display:flex;flex-direction:column;align-items:flex-start;gap:4px;pointer-events:none}
+#hotbar .cur b{font-size:13.5px;font-weight:600;color:#ecdcc2;white-space:nowrap}
+#hotbar .cur .c{display:flex;gap:5px;font-size:12px;line-height:1;color:#d8ccb8;white-space:nowrap}
+#hotbar .cur .c i{display:flex;align-items:center;gap:1px;font-style:normal;font-weight:700}
+#hotbar .cur .c i img{width:14px;height:14px}
+#hotbar .cur .c i.no{color:#e0675b}
+#hotbar .cur .c i.ok{color:#a8c4dc;font-weight:600}
+#hotbar .cur .car{font-size:11px;color:var(--amber);transition:transform .2s;pointer-events:none}
+#hotbar.open .cur{border-color:var(--amber);box-shadow:0 0 0 1px var(--amber),0 3px 14px rgba(0,0,0,.55)}
+#hotbar.open .cur .car{transform:rotate(180deg)}
+#hotbar .pick{position:absolute;bottom:calc(100% + 8px);left:50%;transform:translateX(-50%);padding:6px;border-radius:10px;
+  background:rgba(10,8,6,.92);border:1px solid var(--line);box-shadow:0 6px 24px rgba(0,0,0,.65);pointer-events:auto}
+#hotbar .slots{display:grid;grid-template-columns:repeat(7,58px);gap:6px;max-width:calc(100vw - 28px);overscroll-behavior:contain;scrollbar-width:none;
   pointer-events:auto;touch-action:none;padding:2px}
 #hotbar .slots .hs{touch-action:none}
 .hbArrow{position:absolute;top:2px;bottom:2px;width:34px;padding:0;border:0;pointer-events:auto;z-index:2;
@@ -97,9 +122,9 @@ button{font:inherit;color:inherit;cursor:pointer;touch-action:none}
 .hs.lock img{opacity:.3;filter:grayscale(1)}
 .hs.lock::after{content:"";position:absolute;left:50%;top:9px;width:20px;height:22px;margin-left:-10px;
   background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 22'%3E%3Cpath d='M5 10V7a5 5 0 0 1 10 0v3' fill='none' stroke='%23e0675b' stroke-width='2.4'/%3E%3Crect x='2' y='10' width='16' height='11' rx='2' fill='%23e0675b'/%3E%3C/svg%3E") center/contain no-repeat}
-#hotbar .name{position:absolute;bottom:100%;left:50%;transform:translateX(-50%);margin-bottom:6px;font-size:13px;color:#d9cbb5;white-space:nowrap;text-shadow:0 1px 3px #000}
 
-#keyHint{position:absolute;left:50%;bottom:calc(112px + var(--safeB));transform:translateX(-50%);font-size:12px;color:rgba(232,220,203,.45);white-space:nowrap;transition:opacity 2s}
+
+#keyHint{position:absolute;left:50%;bottom:calc(76px + var(--safeB));transform:translateX(-50%);font-size:12px;color:rgba(232,220,203,.45);white-space:nowrap;transition:opacity 2s}
 
 /* ---------- touch ---------- */
 #touch{display:none}
@@ -125,8 +150,10 @@ body.touch #hotbar .hs{height:58px}
 body.touch #hotbar .hs>img{width:30px;height:30px}
 body.touch .hs .c{font-size:10px;gap:1px}
 body.touch .hs .c i img{width:11px;height:11px}
-/* phones: every build visible at once, in two rows; the slots shrink a little on narrow phones */
-body.touch #hotbar .slots{display:grid;grid-template-columns:repeat(7,minmax(0,52px));gap:4px;width:min(388px,calc(100vw - 16px));max-width:none;overflow:visible}
+/* phones: the open builds fit in two rows; the slots shrink a little on narrow phones */
+body.touch #hotbar .slots{grid-template-columns:repeat(7,minmax(0,50px));gap:4px;width:min(374px,calc(100vw - 30px));max-width:none;overflow:visible}
+body.touch #hotbar .cur{height:48px}
+body.touch #hotbar .cur>img{width:34px;height:34px}
 body.touch #hotbar .hs{width:auto}
 body.touch .hbArrow{display:none}
 
@@ -134,11 +161,12 @@ body.touch .hbArrow{display:none}
   body.touch #hotbar{bottom:calc(14px + var(--safeB));left:calc(50% - 50px)}
 }
 @media (orientation:portrait) and (max-width:700px){
-  body.touch #hotbar{left:50%;bottom:calc(196px + var(--safeB))}
+  body.touch #hotbar{left:50%;bottom:calc(190px + var(--safeB))}
   #consum{left:auto;right:calc(12px + var(--safeR));top:calc(180px + var(--safeT));transform:none;flex-direction:column}
   #toasts{top:calc(200px + var(--safeT));width:84vw}
-  #topLeft{width:46vw}
-  #clock{left:auto;right:calc(146px + var(--safeR));transform:none;font-size:17px}
+  #topLeft{width:calc(100vw - 250px - var(--safeL) - var(--safeR));min-width:120px}
+  #clock{left:auto;right:calc(140px + var(--safeR));transform:none;font-size:17px;width:84px}
+  #clock .day{font-size:10px;letter-spacing:.08em}
 }
 @media (max-height:500px){
   #minimap{width:90px;height:90px}
@@ -190,6 +218,47 @@ body.playing canvas#game{cursor:crosshair}
 #btnApp.hidden{display:none}
 @media (prefers-reduced-motion:reduce){#loader,#loadFill{transition:none}}
 #appRow button{margin:0;min-width:0;min-height:44px;font-size:15px;padding:8px 20px}
+
+/* ---------- tutorial ---------- */
+#tut{position:absolute;left:50%;top:30%;transform:translateX(-50%);width:min(420px,86vw);padding:12px 16px 10px;border-radius:10px;
+  background:rgba(14,10,7,.86);border:1px solid rgba(224,160,80,.55);box-shadow:0 6px 26px rgba(0,0,0,.6);text-align:center;transition:border-color .2s,background .2s}
+#tut.good{border-color:#8fd08a;background:rgba(14,30,12,.88)}
+#tut .tn{font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:var(--amber);margin-bottom:4px}
+#tut p{margin:0 0 8px;font-size:15px;line-height:1.4;color:#efe2cc}
+#tut p b{color:#ffd890}
+#tut .tb{display:flex;justify-content:center;gap:10px}
+#tut button{pointer-events:auto;min-height:36px;padding:4px 14px;border-radius:6px;font-size:13.5px;border:1px solid var(--line);background:rgba(0,0,0,.5)}
+#tut .tok{border-color:var(--amber);background:rgba(90,50,16,.85);color:#ffe8c0;font-weight:600}
+#tut .tskip{color:#a89a88}
+@media (orientation:portrait) and (max-width:700px){#tut{top:auto;bottom:calc(320px + var(--safeB))}}
+@media (max-height:500px){#tut{top:auto;bottom:calc(84px + var(--safeB));left:50%;width:min(380px,60vw)}#tut p{font-size:13.5px;margin-bottom:6px}}
+
+/* ---------- difficulty ---------- */
+#modes{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;width:min(440px,100%);margin:0 auto}
+.panel #modes button{margin:0;min-width:0;min-height:44px;padding:6px 8px;font-size:15px;border-radius:6px;background:rgba(20,14,10,.75);border:1px solid var(--line)}
+.panel #modes button.on{border-color:var(--amber);background:rgba(70,40,14,.85);box-shadow:0 0 0 1px var(--amber)}
+.panel #modes .m-extra.on{border-color:#e0503c;box-shadow:0 0 0 1px #e0503c;background:rgba(80,16,10,.85)}
+.panel #modes .m-reverse{color:#ffb0a0}
+#modeDesc{font-size:14px;color:#c4b7a5;min-height:2.9em;max-width:440px;margin:10px auto 4px}
+
+/* ---------- the cave man's shop ---------- */
+#shop{background:rgba(0,0,0,.45);z-index:20}
+.shopPanel{width:min(440px,100%)!important;max-height:calc(100vh - 30px);overflow:auto}
+.shopPanel h2{color:#ffc060;margin-bottom:4px}
+.shopPanel .say{font:italic 16px Georgia,serif;color:#d8c09a;margin:0 0 8px}
+.shopPanel .purse{display:flex;align-items:center;justify-content:center;gap:5px;margin:0 0 8px;font-size:15px}
+.shopPanel .purse img{width:20px;height:20px}
+.shopH{margin:12px 0 6px;font:600 13px/1.2 inherit;letter-spacing:.06em;text-transform:uppercase;color:var(--amber);text-align:left}
+.shopList{display:flex;flex-direction:column;gap:6px}
+.panel .srow{display:flex;align-items:center;gap:10px;width:100%;min-width:0;min-height:48px;margin:0;padding:6px 10px;text-align:left;font-size:14px;
+  background:rgba(30,20,12,.8);border:1px solid rgba(224,160,80,.35)}
+.srow>img{width:30px;height:30px;flex:none}
+.srow .sn{flex:1;display:flex;flex-direction:column;gap:1px}
+.srow .sn i{font-style:normal;font-size:12px;color:#a8998a}
+.srow .sp{display:flex;align-items:center;gap:2px;font-weight:700;color:#ffd890;white-space:nowrap}
+.srow .sp img{width:18px;height:18px}
+.panel .srow.no{opacity:.55}
+.shopPanel .dim{font-size:13px;color:#c98a60;margin:12px 0 4px}
 
 /* ---------- play with a friend ---------- */
 #mp p{color:#cbbda9;line-height:1.5}

@@ -281,6 +281,15 @@ const Sound = (() => {
     // falling asleep: a slow low hum; waking: a soft rising chord
     sleep() { [65.4, 98, 130.8].forEach((f, i) => tone({ freq: f, type: 'sine', dur: 4, attack: 1.4, vol: 0.5, delay: i * 0.35, wet: 0.95 })); },
     wake() { [196, 246.9, 293.7, 392].forEach((f, i) => tone({ freq: f, type: 'triangle', dur: 1.8, attack: 0.08, vol: 0.09, delay: 0.25 + i * 0.12, wet: 0.85 })); },
+    // a wrench: a ratchet click-click and a ring of metal
+    wrench() { for (let i = 0; i < 3; i++) noise({ dur: 0.02, type: 'bandpass', freq: 3200, Q: 4, vol: 0.28, delay: i * 0.06, wet: 0.3 }); tone({ freq: 1750, type: 'triangle', dur: 0.3, vol: 0.06, delay: 0.18, wet: 0.6 }); },
+    // gold changes hands at the cave man's fire
+    coin() { [1318, 1760].forEach((f, i) => tone({ freq: f, type: 'triangle', dur: 0.25, vol: 0.09, delay: i * 0.07, wet: 0.6 })); },
+    // vampire bats: thin high chirps; spiders: a dry hiss
+    squeak(vol, pan) { if (!can('squeak', 0.35)) return; for (let i = 0; i < 3; i++) tone({ freq: rr(3600, 5200), freqEnd: rr(2400, 3200), dur: 0.05, vol: vol * 0.16, pan, delay: i * rr(0.05, 0.09), wet: 0.6 }); },
+    hiss(vol, pan) { if (can('hiss', 0.5)) noise({ dur: 0.5, type: 'highpass', freq: 3800, vol: vol * 0.35, pan, attack: 0.03, wet: 0.4 }); },
+    // reverse mode: a buff surges through you
+    buff() { [220, 330, 440, 660].forEach((f, i) => tone({ freq: f, type: 'sawtooth', lp: 1400, dur: 0.6, vol: 0.06, delay: i * 0.05, wet: 0.8 })); },
     breath() { if (can('breath', 0.9)) noise({ dur: 0.55, type: 'bandpass', freq: 850, Q: 1, vol: 0.12, wet: 0.1, attack: 0.15 }); },
     rumble(vol, pan) { noise({ dur: 2.2, brown: true, type: 'lowpass', freq: 260, freqEnd: 90, vol, pan, attack: 0.5, wet: 0.6 }); },
     whisper(vol, pan) { noise({ dur: 1.4, type: 'bandpass', freq: rr(2500, 4200), Q: 6, vol, pan, attack: 0.5, wet: 0.9 }); },

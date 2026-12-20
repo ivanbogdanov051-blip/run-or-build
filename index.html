@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <title>Run or Build</title>
-<meta name="claude:search" content="Run or Build is a top-down 2D cave survival horror game where a wall-breaking monster hunts you through dark tunnels. You run, mine coal, gold and obsidian, and build walls, doors, braziers, alarm bells, bone wards, water basins and a bed with a hammer, while managing health, hunger and thirst and searching for over twenty hammers, pickaxes and relics. It has dynamic flashlight lighting, particles, creepy sound and a horror warning screen, with joystick controls on mobile and WASD or arrow keys on PC.">
+<meta name="claude:search" content="Run or Build is a top-down 2D cave survival horror game where a wall-breaking monster hunts you through dark tunnels. You run, mine coal, gold and obsidian, and build walls, doors, braziers, alarm bells, bone wards, water basins and a bed with a hammer, fix and reinforce walls with a wrench, trade gold with a cave man in his safe firelit camp, and search for over twenty hammers, pickaxes, wrenches and relics. Six difficulties run from Easy to Extra hard, plus a no-darkness Party mode and a Reverse mode where you are the monster. It has dynamic flashlight lighting, particles, creepy sound and a horror warning screen, with joystick controls on mobile and WASD or arrow keys on PC.">
 <meta name="theme-color" content="#000000">
 <link rel="stylesheet" href="css/style.css">
 <script src="js/icon.js"></script>
@@ -33,6 +33,7 @@
   </div>
   <div id="clock">00:00</div>
   <div id="toasts"></div>
+  <div id="tut" class="hidden" aria-live="polite"></div>
   <div id="topRight">
     <canvas id="minimap" width="132" height="132"></canvas>
     <div class="miniBtns">
@@ -42,7 +43,7 @@
   </div>
   <div id="consum"></div>
   <div id="hotbar"></div>
-  <div id="keyHint">WASD move · Shift run · Space / left click build · F / right click mine &amp; use · Q E 1-9 0 - = B pick build · Z X switch tools · R eat · T drink · H heal · G flare</div>
+  <div id="keyHint">WASD move · Shift run · Space / left click build · F / right click mine &amp; use · Tab, Q E, 1-9 0 - = B V pick build · Z X switch tools · R eat · T drink · H heal · G flare</div>
   <div id="touch">
     <div id="joy"><div id="joyKnob"></div></div>
     <div id="btns">
@@ -57,19 +58,22 @@
   <div class="panel">
     <h1>Run or Build</h1>
     <p class="sub">Something lives down here. It woke up when you lit your lamp.</p>
+    <div id="modes" role="radiogroup" aria-label="Difficulty"></div>
+    <p id="modeDesc" aria-live="polite"></p>
     <button id="btnStart" class="primary">Enter the caves</button>
+    <button id="btnTut">How to play</button>
     <button id="btnFriend" class="hidden">Play with a friend</button>
     <div id="appRow"><button id="btnApp" class="hidden">Install as app</button><claude-share></claude-share></div>
     <div class="help">
       <div><h3>On PC</h3>
         <p><b>WASD / arrows</b> move · <b>Shift</b> run<br>
         <b>Space</b> or <b>left click</b> build · <b>F</b> or <b>right click</b> mine, open, drink, sleep<br>
-        <b>Q / E / 1-9, 0, -, =, B / wheel</b> choose what to build<br>
+        <b>Tab</b> or click the build button to see every build · <b>Q / E / 1-9, 0, -, =, B, V / wheel</b> choose one<br>
         <b>Z / X</b> switch hammer / pickaxe · <b>R</b> eat · <b>T</b> drink · <b>H</b> heal · <b>G</b> throw flare · <b>M</b> map · <b>Esc</b> pause</p></div>
       <div><h3>On mobile</h3>
-        <p>Drag anywhere on the left half for the joystick. Hold <b>RUN</b> to sprint, hold <b>MINE</b> to dig, open crates and drink, tap <b>BUILD</b> to place it in front of you, or just tap a spot near you to build there. Tap a picture in the build bar to choose what to build. Tap items to use them, tap your hammer or pickaxe to switch, and tap your bed to sleep.</p></div>
+        <p>Drag anywhere on the left half for the joystick. Hold <b>RUN</b> to sprint, hold <b>MINE</b> to dig, open crates and drink, tap <b>BUILD</b> to place it in front of you, or just tap a spot near you to build there. Tap the build button at the bottom to open every build, then tap one to choose it. Tap items to use them, tap your hammer or pickaxe to switch, tap your bed to sleep and tap the cave man to trade.</p></div>
     </div>
-    <p class="tips">The monster can't dig through the cave rock, but it smashes through anything you build: walls only slow it down. Torches and braziers make it sluggish, flares pull it away, bone wards throw it back and bells warn you it is near. Doors let you through but not it. Dig coal, gold and obsidian, and find better hammers, pickaxes and relics deeper in the caves. Rare cave silk and old pelts make a bed: sleep in it to heal and start a new day, but you wake up hungry and thirsty, and never sleep while it hunts you.</p>
+    <p class="tips">The monster can't dig through the cave rock, but it smashes through anything you build: walls only slow it down. Torches and braziers make it sluggish, flares pull it away, bone wards throw it back and bells warn you it is near. Doors let you through but not it. Dig coal, gold and obsidian, and find better hammers, pickaxes and relics deeper in the caves. Rare cave silk and old pelts make a bed: sleep in it to heal and start a new day (it loses your trail while you sleep), but you wake up hungry and thirsty, and never sleep while it hunts you. A wrench fixes your walls, and a good one makes them stronger. The cave man's firelit camp is safe and he sells what others lost for gold, but his fire dries you out fast.</p>
     <p id="best"></p>
   </div>
 </div>
@@ -90,6 +94,20 @@
     <p id="overStats"></p>
     <button id="btnAgain" class="primary">Try again</button>
     <button id="btnLeave" class="hidden">Leave game</button>
+  </div>
+</div>
+
+<div id="shop" class="overlay hidden">
+  <div class="panel small shopPanel">
+    <h2>The cave man</h2>
+    <p id="shopSay" class="say"></p>
+    <p class="purse">You have <img id="shopGoldIc" alt=""> <b id="shopGold">0</b> gold</p>
+    <h3 class="shopH">Lost things for sale</h3>
+    <div class="shopList" id="shopList"></div>
+    <h3 class="shopH">He buys</h3>
+    <div class="shopList" id="shopSell"></div>
+    <p class="dim">Your hunger and thirst keep dropping fast while you trade.</p>
+    <button id="shopClose">Leave</button>
   </div>
 </div>
 

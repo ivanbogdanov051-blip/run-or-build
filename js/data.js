@@ -79,6 +79,10 @@ const ITEMS = {
   crystalpick: { name: 'Crystal pickaxe', kind: 'pick', tier: 3, power: 3.0, desc: 'Digs anything but bedrock' },
   tunnelpick:  { name: "Tunneler's pick", kind: 'pick', tier: 3, power: 3.2, deep: true, desc: 'Digs anything but bedrock, two tiles at a time' },
   wraithpick:  { name: 'Wraithbone pick', kind: 'pick', tier: 3, power: 4.5, silent: true, desc: 'Fast and almost silent' },
+  // wrenches: fix your walls with the "Fix wall" build. rep = how much of a wall one turn fixes, rf = how many times it can reinforce a wall
+  wrench:       { name: 'Old wrench', kind: 'wrench', rep: 0.4, rf: 0, cd: 0.55, desc: 'Fixes your damaged walls' },
+  ironwrench:   { name: 'Iron wrench', kind: 'wrench', rep: 0.7, rf: 2, cd: 0.45, desc: 'Fixes walls fast and reinforces them twice' },
+  masterwrench: { name: "Master's wrench", kind: 'wrench', rep: 1, rf: 3, cd: 0.32, desc: 'Fixes a wall in one turn and reinforces it three times' },
   // relics: passive bonuses
   boots:   { name: 'Soft boots', kind: 'relic', desc: 'Running makes half the noise' },
   lamp:    { name: "Miner's lamp", kind: 'relic', desc: 'Your light reaches 40% further' },
@@ -95,19 +99,21 @@ const ITEMS = {
 // weakest first: picking up a better one equips it (Z and X, or tapping them, switch between the ones you have)
 const HAMMER_ORDER = ['mallet', 'stonehammer', 'bonehammer', 'warhammer', 'obsidianmaul', 'runehammer', 'titanhammer'];
 const PICK_ORDER = ['rustypick', 'ironpick', 'goldpick', 'crystalpick', 'tunnelpick', 'wraithpick'];
+const WRENCH_ORDER = ['wrench', 'ironwrench', 'masterwrench'];
 // every tool and relic you can find, with how deep in the cave it usually lies (0 = start, 1 = the far end)
 const UNIQUE_DEPTH = [
-  ['stonehammer', 0.18], ['satchel', 0.24], ['bonehammer', 0.28], ['lung', 0.32], ['ironpick', 0.36], ['boots', 0.4],
+  ['wrench', 0.06], ['stonehammer', 0.14], ['satchel', 0.24], ['ironwrench', 0.43], ['masterwrench', 0.84], ['bonehammer', 0.28], ['lung', 0.32], ['ironpick', 0.36], ['boots', 0.4],
   ['canteen', 0.45], ['compass', 0.49], ['locket', 0.53], ['warhammer', 0.57], ['goldpick', 0.61], ['lamp', 0.64],
   ['bandolier', 0.67], ['charm', 0.71], ['luckyclaw', 0.74], ['crystalpick', 0.78], ['obsidianmaul', 0.82], ['idol', 0.86],
   ['runehammer', 0.89], ['tunnelpick', 0.92], ['wraithpick', 0.95], ['titanhammer', 0.98],
 ];
 const UNIQUE_ORDER = UNIQUE_DEPTH.map((u) => u[0]);
-const CRATE_UNIQUE = 0.22; // chance a crate also holds a tool or relic you don't have
+const CRATE_UNIQUE = 0.4; // chance a crate also holds a tool or relic you don't have
 const USE_ORDER = ['flask', 'energy', 'beans', 'jerky', 'glowcap', 'bandage', 'medkit', 'flare'];
 
 // ---------- what you can build ----------
-// req = hammer tier needed. Keys 1-9, 0, -, = and B pick them. once = you can only ever have one.
+// req = hammer tier needed. Keys 1-9, 0, -, =, B and V pick them. once = you can only ever have one.
+// fix = not a build: aim it at one of your walls to fix it with your wrench, or make a whole wall stronger
 const BUILDS = [
   { id: 'b_wood', name: 'Barricade', tile: T.W_WOOD, cost: { wood: 3 }, req: 0 },
   { id: 'b_stone', name: 'Stone wall', tile: T.W_STONE, cost: { stone: 3 }, req: 0 },
@@ -122,6 +128,53 @@ const BUILDS = [
   { id: 'b_ward', name: 'Bone ward', place: 'ward', cost: { bone: 4, coal: 1 }, req: 1, tip: 'Shatters when it comes close and throws it back.' },
   { id: 'b_basin', name: 'Water basin', place: 'basin', cost: { stone: 4 }, req: 0, tip: 'Slowly fills with water to drink.' },
   { id: 'b_bed', name: 'Bed', place: 'bed', cost: { pelt: 2, silk: 3 }, req: 0, once: true },
+  { id: 'b_fix', name: 'Fix wall', fix: true, cost: {}, req: 0 },
+];
+// what it costs to reinforce a wall once with a good wrench (each time makes it 50% tougher)
+const REINFORCE = { [T.W_WOOD]: { wood: 2 }, [T.W_STONE]: { stone: 2 }, [T.W_IRON]: { iron: 1 }, [T.W_CRYSTAL]: { crystal: 1 }, [T.W_OBSIDIAN]: { obsidian: 1 }, [T.DOOR]: { iron: 1 } };
+
+// ---------- difficulty ----------
+// monsters = how many at the start, max = how many there can ever be, head = seconds before they wake,
+// drain = how fast you get hungry and thirsty, mSpeed / mBreak = monster speed and wall smashing,
+// pSpeed / pBreak = your speed and digging, critters = spiders and vampire bats, bright = no darkness
+const MODES = {
+  easy:    { name: 'Easy', monsters: 1, max: 1, head: 60, drain: 0.5, kit: true,
+    desc: 'One monster that sleeps for a whole minute. You start with iron tools and iron, and get hungry and thirsty half as fast.' },
+  medium:  { name: 'Medium', monsters: 1, max: 4, head: MONSTER_WAKE, drain: 1,
+    desc: 'The normal game. One monster wakes up soon, and more come with time.' },
+  hard:    { name: 'Hard', monsters: 2, max: 4, head: MONSTER_WAKE, drain: 1.6, critters: true,
+    desc: 'Two monsters. Hunger and thirst hit you harder, and spiders and vampire bats lurk in the dark. They are scared of fire.' },
+  extra:   { name: 'Extra hard', monsters: 3, max: 5, head: 0, drain: 1, mSpeed: 2, mBreak: 2,
+    desc: 'Three monsters, awake from the very start, moving twice as fast and smashing walls twice as fast.' },
+  party:   { name: 'Party', monsters: 1, max: 4, head: MONSTER_WAKE, drain: 1, mSpeed: 3, mBreak: 3, pSpeed: 3, pBreak: 3, bright: true,
+    desc: 'No darkness. You and the monster move three times as fast and break things three times as fast.' },
+  reverse: { name: 'Reverse', reverse: true, monsters: 0, max: 0, head: 0, drain: 0,
+    desc: 'You are the monster. Hunt down the survivor before time runs out: follow it on your map, smash its walls, and get buffs as you hunt.' },
+};
+const MODE_ORDER = ['easy', 'medium', 'hard', 'extra', 'party', 'reverse'];
+// reverse mode: how long you have, and the buffs you get instead of more monsters
+const HUNT = { head: 8, limit: 300, every: 35, walk: 150, run: 262, dps: 230, bite: 34 };
+const BUFFS = {
+  frenzy:  { name: 'Frenzy', dur: 15, desc: 'you run 40% faster' },
+  breaker: { name: 'Wall-breaker', dur: 20, desc: 'you smash walls three times as fast' },
+  tireless: { name: 'Tireless', dur: 15, desc: 'you never run out of breath' },
+  sight:   { name: 'Night sight', dur: 20, desc: 'the dark lifts' },
+  scent:   { name: 'Scent', dur: 20, desc: 'an arrow at your feet points to it' },
+};
+
+// ---------- the cave man's camp ----------
+// a safe camp lit by fires: it never comes in, but the dry heat makes you hungry and thirsty fast
+const CAMP = { r: 4.6, hunger: 2.7, thirst: 2.9, hurt: 3 };
+// [item, how many, price in gold, chance it is on offer today]
+const SHOP_STOCK = [
+  ['flask', 2, 1, 1], ['beans', 2, 1, 1], ['jerky', 2, 1, 0.6], ['bandage', 2, 1, 0.7], ['medkit', 1, 2, 0.6], ['energy', 1, 1, 0.5],
+  ['flare', 2, 1, 0.7], ['iron', 3, 1, 0.6], ['coal', 3, 1, 0.4], ['crystal', 2, 2, 0.4], ['obsidian', 2, 3, 0.35], ['silk', 1, 2, 0.6], ['pelt', 1, 2, 0.6],
+];
+// what the cave man will buy: [item, how many, gold you get]
+const SHOP_BUY = [['bone', 4, 1], ['crystal', 2, 1], ['coal', 5, 1]];
+const KEEPER_LINES = [
+  'Gold. I trade for gold.', 'They all come to my fire. None of them ever leave.', 'It will not come in here. But do not stay long.',
+  'Bones? Bring me bones.', 'I found these on the ones who did not make it.', 'The fire eats the air. Go, before it eats you.',
 ];
 const MATS = ['wood', 'stone', 'iron', 'crystal', 'coal', 'gold', 'bone', 'obsidian', 'silk', 'pelt'];
 // sleeping in your bed: how long it lasts on screen, and what a night costs you
@@ -132,12 +185,12 @@ const SLEEP = { dur: 5, hunger: 30, thirst: 35, need: 30, fast: 5 };
 const LOOT_GROUND = [
   ['flask', 18, 1], ['beans', 9, 1], ['jerky', 10, 1], ['bandage', 9, 1], ['medkit', 3, 1],
   ['energy', 5, 1], ['flare', 7, 1], ['wood', 15, [2, 3]], ['stone', 8, [2, 3]], ['iron', 5, [1, 2]], ['crystal', 2, [1, 1]],
-  ['coal', 6, [1, 2]], ['bone', 7, [1, 3]], ['gold', 2, [1, 1]],
+  ['coal', 6, [1, 2]], ['bone', 7, [1, 3]], ['gold', 5, [1, 2]],
 ];
 const LOOT_CRATE = [
   ['flask', 16, 1], ['beans', 12, 1], ['jerky', 10, 1], ['bandage', 10, 1], ['medkit', 4, 1],
   ['energy', 6, 1], ['flare', 10, 1], ['wood', 10, [2, 4]], ['iron', 7, [1, 2]], ['crystal', 2, [1, 1]],
-  ['coal', 6, [1, 3]], ['gold', 3, [1, 2]], ['bone', 4, [2, 3]], ['obsidian', 1, [1, 1]], ['silk', 2, [1, 1]], ['pelt', 1, [1, 1]],
+  ['coal', 6, [1, 3]], ['gold', 6, [1, 2]], ['bone', 4, [2, 3]], ['obsidian', 1, [1, 1]], ['silk', 2, [1, 1]], ['pelt', 1, [1, 1]],
 ];
 function rollLoot(table, rnd = Math.random) {
   let tot = 0;
@@ -157,5 +210,5 @@ function rollLoot(table, rnd = Math.random) {
 const WRITINGS = [
   'IT HEARS YOU RUN', "DON'T STOP MOVING", 'WALLS ONLY SLOW IT', 'IT HATES THE LIGHT', 'WE DUG TOO DEEP',
   'NO WAY OUT', 'IT LEARNS', 'BEHIND YOU', 'KEEP BUILDING', 'THE WATER IS SAFE TO DRINK', 'DAY 9. STILL HERE',
-  'TURN BACK', 'THROW FIRE TO FOOL IT', 'BONES KEEP IT AWAY', 'IT FEARS THE BIG FIRES', 'RING THE BELL', 'IT CAME THROUGH THE WALL', 'HE WAS RIGHT THERE', 'DIG', 'NEVER SLEEP IN THE OPEN', 'IT COMES WHILE YOU SLEEP', 'SILK IN THE WEBS',
+  'TURN BACK', 'THROW FIRE TO FOOL IT', 'BONES KEEP IT AWAY', 'IT FEARS THE BIG FIRES', 'RING THE BELL', 'IT CAME THROUGH THE WALL', 'HE WAS RIGHT THERE', 'DIG', 'NEVER SLEEP IN THE OPEN', 'IT COMES WHILE YOU SLEEP', 'SILK IN THE WEBS', 'FOLLOW THE FIRELIGHT', 'THE OLD MAN WANTS GOLD', 'DONT STAY BY HIS FIRE', 'MEND YOUR WALLS',
 ];

@@ -872,6 +872,33 @@ function buildIcons() {
     for (let i = 0; i < 6; i++) { g.beginPath(); g.moveTo(20 + i * 5, 33 + (i % 2) * 6); g.lineTo(22 + i * 5, 38 + (i % 2) * 6); g.stroke(); }
     g.fillStyle = 'rgba(255,255,255,0.18)'; g.fillRect(16, 28, 32, 2);
   });
+  // an open-ended wrench lying across the icon: jaw at the top right, a ring at the bottom left
+  const wrench = (a, b, glow) => (g) => {
+    shadow(g);
+    g.save(); g.translate(32, 32); g.rotate(-0.78);
+    g.fillStyle = grad(g, -4, 0, 4, 0, a, b);
+    g.beginPath(); g.roundRect(-3.5, -14, 7, 30, 2.5); g.fill();
+    g.beginPath(); g.arc(0, 19, 7.5, 0, TAU); g.fill();
+    g.beginPath(); g.moveTo(-10, -26); g.quadraticCurveTo(-12, -14, 0, -12); g.quadraticCurveTo(12, -14, 10, -26); g.lineTo(5, -26); g.lineTo(4, -19); g.lineTo(-4, -19); g.lineTo(-5, -26); g.closePath(); g.fill();
+    noShadow(g);
+    g.fillStyle = 'rgba(0,0,0,0.55)'; g.beginPath(); g.arc(0, 19, 3.4, 0, TAU); g.fill();
+    g.fillStyle = 'rgba(255,255,255,0.3)'; g.fillRect(-2.5, -12, 1.6, 26);
+    if (glow) { g.shadowColor = glow; g.shadowBlur = 10; g.strokeStyle = glow; g.lineWidth = 1.2; g.beginPath(); g.moveTo(0, -10); g.lineTo(0, 12); g.stroke(); }
+    g.restore();
+  };
+  draw('wrench', wrench('#9a8670', '#4a3a2c'));
+  draw('ironwrench', wrench('#d0d8e0', '#56606c'));
+  draw('masterwrench', wrench('#f4dc90', '#8a6420', '#fff0b0'));
+  draw('b_fix', (g) => {
+    // a cracked wall with a wrench across it
+    shadow(g);
+    g.fillStyle = grad(g, 0, 10, 0, 54, '#9a958e', '#55514c'); g.beginPath(); g.roundRect(8, 12, 48, 40, 3); g.fill();
+    noShadow(g);
+    g.strokeStyle = 'rgba(30,28,26,0.7)'; g.lineWidth = 1.5;
+    g.beginPath(); g.moveTo(8, 25); g.lineTo(56, 25); g.moveTo(8, 38); g.lineTo(56, 38); g.moveTo(24, 12); g.lineTo(24, 25); g.moveTo(40, 25); g.lineTo(40, 38); g.moveTo(26, 38); g.lineTo(26, 52); g.stroke();
+    g.strokeStyle = '#1a1816'; g.lineWidth = 1.2; g.beginPath(); g.moveTo(44, 14); g.lineTo(38, 22); g.lineTo(42, 28); g.lineTo(36, 35); g.stroke();
+    g.save(); g.translate(-4, 2); g.scale(1, 1); wrench('#d0d8e0', '#56606c')(g); g.restore();
+  });
   draw('b_torch', (g) => {
     shadow(g);
     g.fillStyle = grad(g, 28, 0, 36, 0, '#8a5a30', '#4a2e14'); g.fillRect(29, 26, 6, 30);
