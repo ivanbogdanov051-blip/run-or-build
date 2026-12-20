@@ -140,6 +140,16 @@ const UI = {
       g.shadowBlur = 0; g.lineWidth = 1.5; g.strokeStyle = 'rgba(255,150,130,0.9)'; g.stroke();
       g.restore();
     }
+    // friends: blue dots, pinned to the edge when they are far away
+    for (const f of Net.friendList()) {
+      if (!f.inGame) continue;
+      let fx = (f.player.x / TILE - px) * z, fy = (f.player.y / TILE - py) * z;
+      const e2 = S / 2 - 6, off = Math.max(Math.abs(fx), Math.abs(fy)) > e2;
+      if (off) { const k = e2 / Math.max(Math.abs(fx), Math.abs(fy)); fx *= k; fy *= k; }
+      g.fillStyle = f.player.alive ? '#7cc8ff' : '#6a7884';
+      g.beginPath(); g.arc(S / 2 + fx, S / 2 + fy, off ? 3.5 : 4.5, 0, TAU); g.fill();
+      g.lineWidth = 1.5; g.strokeStyle = '#e8f6ff'; g.stroke();
+    }
     g.translate(S / 2, S / 2); g.rotate(p.face);
     g.fillStyle = '#fff1d0';
     g.beginPath(); g.moveTo(5, 0); g.lineTo(-3.5, -3.5); g.lineTo(-1.5, 0); g.lineTo(-3.5, 3.5); g.closePath(); g.fill();

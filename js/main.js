@@ -53,6 +53,13 @@ function newGame(seed) {
   const lair = pickLair(gen.rooms.map((r) => ({ r, d: r.d })), 60) || gen.rooms[gen.rooms.length - 1];
   spawnMonster(lair.cx * TILE + 16, lair.cy * TILE + 16, MONSTER_WAKE);
   G.player.face = -Math.PI / 2;
+  // multiplayer: every player builds the same cave from the same seed, so the starting
+  // items get the same numbers everywhere; after that, each change to the cave is shared
+  G.pickups.forEach((pk, i) => { pk.uid = i; });
+  const setTile = w.setTile.bind(w);
+  w.setTile = (x, y, t, mult) => { setTile(x, y, t, mult); if (w.inb(x, y)) Net.tile(y * w.w + x); };
+  Net.edits = [];
+  G.spectate = false;
   UI.dirty = true;
 }
 
@@ -188,19 +195,22 @@ G.objectAt = (tx, ty) => {
   const inT = (o) => Math.floor(o.x / TILE) === tx && Math.floor(o.y / TILE) === ty;
   return G.torches.some(inT) || G.traps.some(inT) || G.candles.some(inT);
 };
-G.addTorch = (x, y) => G.torches.push({ x, y, seed: Math.random() * 100, path: null, ver: -1 });
+G.addTorch = (x, y) => { G.torches.push({ x, y, seed: Math.random() * 100, path: null, ver: -1 }); Net.edit('t', x, y); };
 G.nearestMonster = (x, y) => {
   let best = null, bd = Infinity;
   for (const m of G.monsters) { const d = dist(x, y, m.x, m.y); if (d < bd) { bd = d; best = m; } }
   return best;
 };
 G.noise = (x, y, radiusTiles) => {
+  if (Net.role === 'guest') { Net.sendNoise(x, y, radiusTiles); return; } // the host's monsters hear it
   for (const m of G.monsters) if (dist(x, y, m.x, m.y) < radiusTiles * TILE) m.hear(x, y);
 };
 G.select = (i) => { if (!G.player) return; G.player.sel = (i + BUILDS.length) % BUILDS.length; UI.dirty = true; };
 G.throwFlare = (p) => {
   const c = Math.cos(p.face), s = Math.sin(p.face);
-  G.flares.push({ x: p.x + c * 10, y: p.y + s * 10, vx: c * 320 + p.vx * 0.5, vy: s * 320 + p.vy * 0.5, t: 0, life: 15, r: 3 });
+  const f = { x: p.x + c * 10, y: p.y + s * 10, vx: c * 320 + p.vx * 0.5, vy: s * 320 + p.vy * 0.5, t: 0, life: 15, r: 3 };
+  G.flares.push(f);
+  Net.edit('f', Math.round(f.x), Math.round(f.y), Math.round(f.vx), Math.round(f.vy));
   Sound.flare();
   G.toast('Flare thrown. It will go for the light.', '');
 };
@@ -230,7 +240,7 @@ G.breakTile = (tx, ty, by) => {
       if (n > 0) { p.give(k, n); G.floats.add(cx, cy - yOff, `+${n} ${ITEMS[k].name.toLowerCase()}`, '#f0d9a8'); yOff += 10; }
     }
   }
-  if (d.loot) {
+  if (d.loot && by !== 'remote') {
     const [id, n] = rollLoot(LOOT_CRATE);
     G.spawnPickup(id, n, cx, cy, true);
     if (Math.random() < 0.35) { const [id2, n2] = rollLoot(LOOT_CRATE); G.spawnPickup(id2, n2, cx, cy, true); }
@@ -267,8 +277,32 @@ G.gameOver = () => {
     document.getElementById('overStats').textContent =
       `${p.stats.built} things built · ${p.stats.mined} tiles dug · ${p.stats.found} relics and tools found` +
       (G.time > best ? ' · New best!' : ` · Best ${fmtTime(best)}`);
-    document.getElementById('over').classList.remove('hidden');
+    G.showOver();
   }, 1600);
+};
+G.showOver = () => {
+  const again = document.getElementById('btnAgain');
+  const friendAlive = Net.role && Net.friendList().some((f) => f.inGame && f.player.alive);
+  again.disabled = false;
+  if (!Net.role || Net.phase !== 'play') { again.textContent = 'Try again'; again.dataset.mode = 'restart'; }
+  else if (friendAlive) { again.textContent = 'Watch your friend'; again.dataset.mode = 'watch'; }
+  else if (Net.role === 'host') { again.textContent = 'Try again together'; again.dataset.mode = 'restart'; }
+  else { again.textContent = 'Waiting for your friend to restart...'; again.dataset.mode = 'wait'; again.disabled = true; }
+  MP.refresh();
+  document.getElementById('over').classList.remove('hidden');
+};
+// back to the main menu, alone
+G.leaveGame = async () => {
+  await Net.leave();
+  G.spectate = false;
+  for (const id of ['over', 'pause', 'mp']) document.getElementById(id).classList.add('hidden');
+  UI.els.hud.classList.add('hidden');
+  document.body.classList.remove('playing');
+  Sound.setTension(0); Sound.setMuffled(false);
+  newGame((Math.random() * 1e9) | 0);
+  G.state = 'menu';
+  document.getElementById('menu').classList.remove('hidden');
+  MP.refresh();
 };
 G.pause = (on) => {
   if (on && G.state === 'play') { G.state = 'pause'; document.getElementById('pause').classList.remove('hidden'); Sound.setMuffled(true); }
@@ -317,17 +351,21 @@ function handleActions() {
 function update(dt) {
   const p = G.player, w = G.world;
   const playing = G.state === 'play';
+  Net.tick(dt);
   if (playing) {
     G.time += dt;
     computeTarget();
     p.update(dt, Input);
   }
-  if (playing || G.state === 'dead') for (const m of G.monsters) m.update(dt);
+  // in a game together the world keeps going while you pause
+  if (playing || G.state === 'dead' || (G.state === 'pause' && Net.role)) {
+    for (const m of G.monsters) { if (Net.role === 'guest') m.puppet(dt); else m.update(dt); }
+  }
 
   // creeping dread before it wakes
   if (playing && !G.warned && G.time > MONSTER_WAKE * 0.5) { G.warned = true; G.toast('Something is scratching, far away...', 'dread'); Sound.whisper(0.25, rr(-1, 1)); }
   // more of them over time
-  if (playing && G.time >= G.nextSpawn && G.monsters.length < 4) {
+  if (playing && Net.role !== 'guest' && G.time >= G.nextSpawn && G.monsters.length < 4) {
     G.nextSpawn += 300;
     const fl = new FlowField(w);
     fl.compute(Math.floor(p.x / TILE), Math.floor(p.y / TILE), (i) => (TD[w.t[i]].solid ? Infinity : 1));
@@ -349,6 +387,7 @@ function update(dt) {
     }
     if (playing && p.alive && pk.z < 3 && dist(pk.x, pk.y, p.x, p.y) < 20) {
       G.pickups.splice(i, 1);
+      if (pk.uid !== undefined) Net.edit('k', pk.uid);
       const it = ITEMS[pk.id];
       if (pk.unique && p.owns(pk.id)) {
         // you already have one: take it apart
@@ -467,7 +506,9 @@ function update(dt) {
 
   // ---- camera ----
   const look = 22;
-  const tx = p.x + Math.cos(p.face) * look + p.vx * 0.12, ty = p.y + Math.sin(p.face) * look + p.vy * 0.12;
+  const watch = !p.alive && G.spectate ? Net.friendList().find((f) => f.inGame && f.player.alive) : null;
+  const fp = watch ? watch.player : p;
+  const tx = fp.x + Math.cos(fp.face) * look + fp.vx * 0.12, ty = fp.y + Math.sin(fp.face) * look + fp.vy * 0.12;
   if (G.state === 'menu') {
     G.cam.x = p.x + Math.cos(G.menuT * 0.15) * 30; G.cam.y = p.y + Math.sin(G.menuT * 0.12) * 20;
   } else { G.cam.x = damp(G.cam.x, tx, 5, dt); G.cam.y = damp(G.cam.y, ty, 5, dt); }
@@ -518,6 +559,13 @@ function buildLights(view, camC) {
     L.push({ x: p.x, y: p.y, r: 92 * lamp, i: 0.82 * flick, path: lightPath(w, { x: p.x, y: p.y, r: 92 * lamp, rays: 80, pen: 30 }, markExplored), col: [255, 205, 150], ci: 0.05 });
     L.push({ x: fx, y: fy, r: 300 * lamp, i: 0.9 * flick, path: lightPath(w, { x: fx, y: fy, r: 300 * lamp, cone: true, dir: p.face, spread: 0.52, rays: 96, pen: 30 }, markExplored), col: [255, 228, 185], ci: 0.07 });
     L.push({ x: fx, y: fy, r: 320 * lamp, i: 0.55 * flick, path: lightPath(w, { x: fx, y: fy, r: 320 * lamp, cone: true, dir: p.face, spread: 0.24, rays: 48, pen: 30 }), col: null });
+  }
+  for (const f of Net.friendList()) {
+    const q = f.player;
+    if (!f.inGame || !q.alive || !inView(q.x, q.y, 330)) continue;
+    const qx = q.x + Math.cos(q.face) * 5, qy = q.y + Math.sin(q.face) * 5;
+    L.push({ x: q.x, y: q.y, r: 92, i: 0.75, path: lightPath(w, { x: q.x, y: q.y, r: 92, rays: 48, pen: 30 }), col: [255, 205, 150], ci: 0.05 });
+    L.push({ x: qx, y: qy, r: 300, i: 0.85, path: lightPath(w, { x: qx, y: qy, r: 300, cone: true, dir: q.face, spread: 0.52, rays: 64, pen: 30 }), col: [255, 228, 185], ci: 0.07 });
   }
   for (const t of G.torches) {
     if (!inView(t.x, t.y, 220)) continue;
@@ -747,12 +795,14 @@ function render() {
   G.fx.draw(ctx, false, view);
   for (const m of G.monsters) if (m.x > view.x0 - 110 && m.x < view.x1 + 110 && m.y > view.y0 - 110 && m.y < view.y1 + 110) m.draw(ctx);
   if (G.player.alive) G.player.draw(ctx);
+  for (const f of Net.friendList()) if (f.inGame && f.player.alive) f.player.draw(ctx);
 
   const lights = buildLights(view, cam);
   lighting.render(ctx, W, H, cam, lights, 'rgb(3,3,6)');
 
   ctx.setTransform(z, 0, 0, z, W / 2 - cam.x * z, H / 2 - cam.y * z);
   drawEmissive(view);
+  Net.drawTags(ctx);
   G.fx.draw(ctx, true, view);
   drawTarget();
   G.floats.draw(ctx);
@@ -783,7 +833,7 @@ function frame(now) {
   handleActions();
   Input.poll();
   if (G.state === 'menu') { G.menuT += dt; update(dt); }
-  else if (G.state === 'play' || G.state === 'dead') update(dt);
+  else if (G.state === 'play' || G.state === 'dead' || (G.state === 'pause' && Net.role)) update(dt);
   render();
   requestAnimationFrame(frame);
 }
@@ -799,27 +849,69 @@ function startGame(fresh) {
   Sound.setMuffled(false);
   G.state = 'play';
   UI.dirty = true;
-  G.toast('Find water, food and better tools. Do not let it catch you.', '');
+  G.toast(Net.role ? 'Stay close to your friend. It hunts whoever is nearest.' : 'Find water, food and better tools. Do not let it catch you.', '');
+  G.spectate = false;
+  MP.refresh();
+  Net.send(); // a new cave reaches the others at once
 }
 
-function boot() {
+// the loading screen: each step is real work, and the bar moves when it is done
+const LoadUI = typeof Loader !== 'undefined' ? Loader : { step() {}, paint: () => Promise.resolve(), finish() {} };
+async function boot() {
+  LoadUI.step('Carving the rock...'); await LoadUI.paint();
   buildTextures();
   // a wider copy of the caustics so any 64px window can be sampled without wrapping
   const c2 = mkCan(192), g2 = c2.getContext('2d');
   for (const [x, y] of [[0, 0], [128, 0], [0, 128], [128, 128]]) g2.drawImage(Tex.caustic, x, y);
   Tex.caustic2 = c2;
   G.grainPat = ctx.createPattern(Tex.grain, 'repeat');
+  LoadUI.step('Digging the tunnels...'); await LoadUI.paint();
   Input.init(canvas);
   UI.init();
   resize();
   addEventListener('resize', resize);
   document.addEventListener('visibilitychange', () => { if (document.hidden) G.pause(true); });
   newGame((Math.random() * 1e9) | 0);
+  LoadUI.step('Something is waking up...'); await LoadUI.paint();
   try { const b = +localStorage.getItem('rob_best'); if (b) document.getElementById('best').textContent = `Your best: ${fmtTime(b)}`; } catch (_) {}
   document.getElementById('btnStart').addEventListener('click', () => startGame(false));
   document.getElementById('btnResume').addEventListener('click', () => G.pause(false));
   document.getElementById('btnRestart').addEventListener('click', () => startGame(true));
-  document.getElementById('btnAgain').addEventListener('click', () => startGame(true));
+  document.getElementById('btnAgain').addEventListener('click', (e) => {
+    const mode = e.currentTarget.dataset.mode;
+    if (mode === 'watch') { G.spectate = true; document.getElementById('over').classList.add('hidden'); }
+    else if (mode !== 'wait') startGame(true);
+  });
+  document.getElementById('btnWarn').addEventListener('click', () => {
+    document.getElementById('warn').classList.add('hidden');
+  });
+  MP.init();
   requestAnimationFrame(frame);
+  await LoadUI.paint(); // one frame of the cave behind the menu, then the loading screen fades away
+  LoadUI.finish();
+  setupApp();
 }
-boot();
+
+// ---------- desktop app ----------
+// From the Claude desktop app the game installs as an app with its own window and icon.
+async function setupApp() {
+  if (!window.claude || !window.claude.use) return;
+  let desktop = null;
+  try { desktop = await window.claude.use('desktop'); } catch (_) {}
+  if (!desktop) return;
+  if (desktop.app) { // running inside the installed app
+    desktop.app.dock.setIcon(iconPNG(256)).catch(() => {});
+    return;
+  }
+  const btn = document.getElementById('btnApp');
+  const offer = (state) => {
+    if (state === 'opened' || state === 'cancelled') return;
+    const open = state === 'installed' && desktop.install.open;
+    if (!open && state !== 'available') { btn.classList.add('hidden'); return; }
+    btn.textContent = open ? 'Open the app' : 'Install as app';
+    btn.classList.remove('hidden');
+    btn.onclick = () => desktop.install[open ? 'open' : 'request']().then(offer, () => {});
+  };
+  try { offer(await desktop.install.state()); } catch (_) {}
+}
+G.booted = boot();

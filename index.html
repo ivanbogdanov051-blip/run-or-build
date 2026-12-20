@@ -4,11 +4,23 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <title>Run or Build</title>
-<meta name="claude:search" content="Run or Build is a top-down 2D cave survival horror game where a wall-breaking monster hunts you through dark tunnels. You run, mine, build barricades with a hammer, and manage health, hunger and thirst while searching for better hammers, pickaxes and relics. It has dynamic flashlight lighting, particles and creepy sound, with joystick controls on mobile and WASD or arrow keys on PC.">
+<meta name="claude:search" content="Run or Build is a top-down 2D cave survival horror game where a wall-breaking monster hunts you through dark tunnels. You run, mine, build barricades with a hammer, and manage health, hunger and thirst while searching for better hammers, pickaxes and relics. Two or more players can play together online by sharing a short game code. It has dynamic flashlight lighting, particles, creepy sound and a horror warning screen, with joystick controls on mobile and WASD or arrow keys on PC.">
 <meta name="theme-color" content="#000000">
 <link rel="stylesheet" href="css/style.css">
+<script src="js/icon.js"></script>
 </head>
 <body>
+<div id="loader">
+  <canvas id="loadIcon" width="300" height="300"></canvas>
+  <div class="ltitle">Run or Build</div>
+  <div class="ltrack"><div id="loadFill"></div></div>
+  <div class="lrow"><span id="loadText">Lighting the lamp...</span><span id="loadPct">0%</span></div>
+</div>
+<script>
+  // 11 game scripts + 4 steps of start-up work
+  Loader.start(15);
+  document.addEventListener('load', (e) => { if (e.target.tagName === 'SCRIPT') Loader.step('Lighting the lamp...'); }, true);
+</script>
 <canvas id="game"></canvas>
 
 <div id="hud" class="hidden">
@@ -46,6 +58,8 @@
     <h1>Run or Build</h1>
     <p class="sub">Something lives down here. It woke up when you lit your lamp.</p>
     <button id="btnStart" class="primary">Enter the caves</button>
+    <button id="btnFriend">Play with a friend</button>
+    <div id="appRow"><button id="btnApp" class="hidden">Install as app</button><claude-share></claude-share></div>
     <div class="help">
       <div><h3>On PC</h3>
         <p><b>WASD / arrows</b> move · <b>Shift</b> run<br>
@@ -65,6 +79,7 @@
     <h2>Paused</h2>
     <button id="btnResume" class="primary">Resume</button>
     <button id="btnRestart">New cave</button>
+    <button id="btnPauseLeave" class="hidden">Leave game</button>
   </div>
 </div>
 
@@ -74,6 +89,41 @@
     <p id="overTime" class="big"></p>
     <p id="overStats"></p>
     <button id="btnAgain" class="primary">Try again</button>
+    <button id="btnLeave" class="hidden">Leave game</button>
+  </div>
+</div>
+
+<div id="mp" class="overlay hidden">
+  <div class="panel small">
+    <h2>Play with a friend</h2>
+    <div id="mpChoose">
+      <p>One of you creates a game and sends the code. The other types it in. You don't need the same Wi-Fi, just the internet.</p>
+      <button id="mpHost" class="primary">Create a game</button>
+      <div class="or">or join one</div>
+      <div class="joinRow">
+        <input id="mpCode" maxlength="5" placeholder="CODE" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-label="Game code">
+        <button id="mpJoin">Join</button>
+      </div>
+    </div>
+    <div id="mpLobby" class="hidden">
+      <p id="mpCodeLabel" class="label">Your game code</p>
+      <div id="mpCodeShow" class="code">-----</div>
+      <button id="mpCopy" class="hidden">Copy code</button>
+      <p id="mpStatus" aria-live="polite"></p>
+      <button id="mpStart" class="primary hidden" disabled>Start</button>
+    </div>
+    <p id="mpErr" class="err" aria-live="polite"></p>
+    <button id="mpBack">Back</button>
+  </div>
+</div>
+
+<div id="warn" class="overlay">
+  <div class="panel small">
+    <h2>Warning</h2>
+    <p class="warnBig">This is a horror game.</p>
+    <p>It has darkness, a monster that hunts you, sudden loud screams, flickering lights, flashing red and a shaking, glitching screen.</p>
+    <p class="dim">Best played with sound on.</p>
+    <button id="btnWarn" class="primary">I understand</button>
   </div>
 </div>
 
@@ -86,6 +136,7 @@
 <script src="js/entities.js"></script>
 <script src="js/input.js"></script>
 <script src="js/ui.js"></script>
+<script src="js/net.js"></script>
 <script src="js/main.js"></script>
 </body>
 </html>

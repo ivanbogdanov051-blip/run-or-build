@@ -154,3 +154,39 @@ h2{font:400 34px/1.1 Georgia,serif;margin:0 0 12px;color:#d8c7ae}
 #overStats{color:#b8aa97;font-size:14px}
 body.playing canvas#game{cursor:crosshair}
 @media (prefers-reduced-motion:reduce){h1{animation:none}.bar.low .track{animation:none}}
+
+/* ---------- loading screen ---------- */
+#loader{position:fixed;inset:0;z-index:50;display:grid;place-content:center;justify-items:center;gap:14px;padding:20px;
+  background:radial-gradient(circle at 50% 40%,#1c110c 0,#070404 50%,#000 100%);transition:opacity .8s ease}
+#loader.gone{opacity:0;pointer-events:none}
+#loadIcon{width:150px;height:150px;filter:drop-shadow(0 0 34px rgba(170,0,0,.35))}
+#loader .ltitle{font:400 clamp(36px,7vw,58px)/1 Georgia,"Times New Roman",serif;color:#d8c7ae;margin:8px 0 6px;text-shadow:0 2px 18px rgba(0,0,0,.9)}
+.ltrack{width:min(320px,72vw);height:4px;border-radius:2px;background:rgba(232,220,203,.12);overflow:hidden}
+#loadFill{height:100%;width:0;background:linear-gradient(90deg,#6e0b08,#e0301c);box-shadow:0 0 12px #c01a10;transition:width .3s ease}
+.lrow{width:min(320px,72vw);display:flex;justify-content:space-between;gap:12px;font-size:13px;color:#a89a88}
+#appRow{display:flex;justify-content:center;align-items:center;gap:10px;flex-wrap:wrap;margin-top:10px}
+#appRow:empty{display:none}
+#btnApp.hidden{display:none}
+@media (prefers-reduced-motion:reduce){#loader,#loadFill{transition:none}}
+#appRow button{margin:0;min-width:0;min-height:44px;font-size:15px;padding:8px 20px}
+
+/* ---------- play with a friend ---------- */
+#mp p{color:#cbbda9;line-height:1.5}
+#mp .or{margin:16px 0 8px;color:#8f8272;font-size:14px}
+.joinRow{display:flex;gap:8px;justify-content:center;align-items:stretch}
+.joinRow input{width:9.5em;min-height:50px;padding:8px 12px;border-radius:6px;border:1px solid var(--line);background:rgba(0,0,0,.55);color:#f1e4cf;
+  font:600 22px/1 ui-monospace,Consolas,monospace;letter-spacing:.2em;text-align:center;text-transform:uppercase}
+.joinRow input:focus-visible{outline:2px solid var(--amber);outline-offset:2px}
+.panel .joinRow button{margin:0;min-width:0}
+#mp .code{font:700 44px/1.1 ui-monospace,Consolas,monospace;letter-spacing:.18em;color:#ffd890;margin:4px 0 8px;text-shadow:0 0 18px rgba(255,170,60,.35)}
+#mp .label{margin:4px 0 0;font-size:14px}
+#mp .err{color:#ff9a8a;min-height:0;margin:8px 0 0}
+#mp .err:empty{display:none}
+.panel button:disabled{opacity:.45;cursor:default}
+/* ---------- horror warning ---------- */
+#warn{z-index:40;background:radial-gradient(circle at 50% 40%,rgba(40,4,2,.96),rgba(0,0,0,.98))}
+#warn h2{color:#ff5a40;letter-spacing:.02em}
+#warn .panel{border-color:rgba(255,80,60,.35)}
+#warn .warnBig{font:400 26px/1.25 Georgia,"Times New Roman",serif;color:#f1e4cf;margin:6px 0 12px}
+#warn p{color:#cbbda9;line-height:1.5}
+#warn .dim{color:#8f8272;font-size:14px}

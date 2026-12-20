@@ -9,6 +9,7 @@ const Input = {
   mouse: { x: 0, y: 0, moved: -1e9, l: false, r: false, inside: false },
   joy: { id: null, bx: 0, by: 0, vx: 0, vy: 0 },
   touch: { sprint: false, build: false, use: false, sprintToggle: false },
+  btnPtr: {}, btnEl: {},
   actions: [],
   isTouch: false,
   _buildPrev: false,
@@ -25,7 +26,8 @@ const Input = {
       if (d) this.actions.push('sel' + (d[1] - 1));
     });
     addEventListener('keyup', (e) => K.delete(e.code));
-    addEventListener('blur', () => { K.clear(); this.mouse.l = this.mouse.r = false; this.actions.push('blur'); });
+    addEventListener('blur', () => { K.clear(); this.mouse.l = this.mouse.r = false; this.releaseAll(); this.actions.push('blur'); });
+    document.addEventListener('visibilitychange', () => { if (document.hidden) this.releaseAll(); });
 
     canvas.addEventListener('contextmenu', (e) => e.preventDefault());
     canvas.addEventListener('wheel', (e) => { e.preventDefault(); this.actions.push(e.deltaY > 0 ? 'next' : 'prev'); }, { passive: false });
@@ -40,7 +42,7 @@ const Input = {
       this.setTouch(true);
       e.preventDefault();
       // left side = joystick
-      if (this.joy.id === null && e.clientX < innerWidth * 0.55) {
+      if (e.clientX < innerWidth * 0.55 && e.pointerId !== this.joy.id) {
         this.joy.id = e.pointerId;
         this.joy.bx = e.clientX; this.joy.by = e.clientY;
         this.joy.vx = this.joy.vy = 0;
@@ -54,7 +56,9 @@ const Input = {
         this.setTouch(false);
         return;
       }
-      if (e.pointerId !== this.joy.id) return;
+    });
+    addEventListener('pointermove', (e) => {
+      if (e.pointerType === 'mouse' || e.pointerId !== this.joy.id) return;
       const R = 52;
       let dx = e.clientX - this.joy.bx, dy = e.clientY - this.joy.by;
       const d = Math.hypot(dx, dy);
@@ -75,17 +79,27 @@ const Input = {
         if (e.button === 2) this.mouse.r = false;
         return;
       }
-      if (e.pointerId === this.joy.id) { this.joy.id = null; this.joy.vx = this.joy.vy = 0; this.joy.aim = null; this.drawJoy(false); }
+      if (e.pointerId === this.joy.id) this.releaseJoy();
+      for (const k in this.btnPtr) if (this.btnPtr[k] === e.pointerId) this.releaseBtn(k);
     };
+    // a finger lifted anywhere on the page lets go, not only over the game itself
     canvas.addEventListener('pointerup', end);
     canvas.addEventListener('pointercancel', end);
+    addEventListener('pointerup', end, true);
+    addEventListener('pointercancel', end, true);
+    canvas.addEventListener('lostpointercapture', (e) => { if (e.pointerId === this.joy.id && e.pointerType !== 'mouse') this.releaseJoy(); });
+    // safety net: when no finger is left on the screen, nothing can still be held
+    const allUp = (e) => { if (e.touches.length === 0) this.releaseAll(); };
+    addEventListener('touchend', allUp, true);
+    addEventListener('touchcancel', allUp, true);
     canvas.addEventListener('pointerleave', (e) => { if (e.pointerType === 'mouse') this.mouse.inside = false; });
 
     // touch buttons
     const hold = (id, key) => {
       const el = document.getElementById(id);
-      const on = (e) => { e.preventDefault(); e.stopPropagation(); this.touch[key] = true; el.classList.add('on'); try { el.setPointerCapture(e.pointerId); } catch (_) {} };
-      const off = (e) => { e.preventDefault(); this.touch[key] = false; el.classList.remove('on'); };
+      this.btnEl[key] = el;
+      const on = (e) => { e.preventDefault(); e.stopPropagation(); this.touch[key] = true; this.btnPtr[key] = e.pointerId; el.classList.add('on'); try { el.setPointerCapture(e.pointerId); } catch (_) {} };
+      const off = (e) => { e.preventDefault(); this.releaseBtn(key); };
       el.addEventListener('pointerdown', on);
       el.addEventListener('pointerup', off);
       el.addEventListener('pointercancel', off);
@@ -97,6 +111,20 @@ const Input = {
     document.addEventListener('gesturestart', (e) => e.preventDefault());
     this.drawJoy(false);
     addEventListener('resize', () => this.drawJoy(this.joy.id !== null));
+  },
+
+  releaseJoy() {
+    this.joy.id = null; this.joy.vx = this.joy.vy = 0; this.joy.aim = null;
+    this.drawJoy(false);
+  },
+  releaseBtn(key) {
+    this.touch[key] = false; this.btnPtr[key] = null;
+    if (this.btnEl[key]) this.btnEl[key].classList.remove('on');
+  },
+  // let go of the stick and every touch button (lost focus, paused, all fingers lifted)
+  releaseAll() {
+    if (this.joy.id !== null) this.releaseJoy();
+    for (const k in this.btnEl) this.releaseBtn(k);
   },
 
   setTouch(on) {

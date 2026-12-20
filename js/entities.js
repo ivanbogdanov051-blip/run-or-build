@@ -159,6 +159,7 @@ class Player {
     } else if (b.place === 'trap') {
       if (t === T.WATER) return this.fail("Can't set a trap in water", fresh);
       G.traps.push({ x: cx, y: cy, armed: true });
+      Net.edit('p', cx, cy);
       Sound.build('metal');
     }
     this.spend(b.cost);
@@ -178,6 +179,7 @@ class Player {
       m.stun(this.H.stun);
       const a = Math.atan2(m.y - this.y, m.x - this.x);
       m.vx += Math.cos(a) * 240; m.vy += Math.sin(a) * 240;
+      if (Net.role === 'guest') Net.edit('z', G.monsters.indexOf(m), this.H.stun, Math.round(Math.cos(a) * 240), Math.round(Math.sin(a) * 240));
       this.bashCd = 4; this.swing = 1; this.swingTool = 'hammer';
       Sound.bash(); G.shake = Math.max(G.shake, 7);
       G.fx.burst(14, () => ({ x: m.x, y: m.y, vx: rr(-150, 150), vy: rr(-150, 150), life: rr(0.2, 0.5), size: 1.4, col: '#ffd27a', glow: true, shape: 'l', drag: 4 }));
@@ -300,7 +302,7 @@ class Player {
     ctx.fillStyle = '#5a4630'; ctx.fillRect(-10.5, -4.5, 2, 9);
     // arms
     const swingA = this.swing > 0 ? Math.sin((1 - this.swing) * Math.PI) : 0;
-    ctx.fillStyle = '#3b4630';
+    ctx.fillStyle = this.suit ? this.suit[2] : '#3b4630';
     ctx.beginPath(); ctx.ellipse(2 + sw, -7.5, 4, 2.8, 0, 0, TAU); ctx.fill();
     const rArmX = 2 - sw + swingA * 5, rArmY = 7.5 - swingA * 3;
     ctx.beginPath(); ctx.ellipse(rArmX, rArmY, 4, 2.8, 0, 0, TAU); ctx.fill();
@@ -322,7 +324,8 @@ class Player {
     }
     // torso
     const gr = ctx.createLinearGradient(-6, -8, 6, 8);
-    gr.addColorStop(0, '#4d5a3e'); gr.addColorStop(1, '#2c3424');
+    const suit = this.suit || ['#4d5a3e', '#2c3424', '#3b4630'];
+    gr.addColorStop(0, suit[0]); gr.addColorStop(1, suit[1]);
     ctx.fillStyle = gr;
     ctx.beginPath(); ctx.ellipse(0, 0, 6.5 + bob * 0.3, 9, 0, 0, TAU); ctx.fill();
     ctx.strokeStyle = 'rgba(0,0,0,0.4)'; ctx.lineWidth = 0.8; ctx.stroke();
@@ -377,13 +380,26 @@ class Monster {
       this.target.x = (tx + dx) * TILE + 16; this.target.y = (ty + dy) * TILE + 16;
       return;
     }
-    this.target.x = G.player.x; this.target.y = G.player.y;
+    const p = this.prey || G.player;
+    this.target.x = p.x; this.target.y = p.y;
   }
   stun(s) { this.stunT = Math.max(this.stunT, s); this.mouth = 0; }
   setState(s) { if (this.state !== s) { this.state = s; this.stateT = 0; } }
 
+  // in a game together it goes for whichever player is closest (and sticks with them a little)
+  pickPrey() {
+    const lp = G.player;
+    let best = lp, bd = lp.alive ? dist(this.x, this.y, lp.x, lp.y) * (this.prey === lp ? 0.8 : 1) : Infinity;
+    if (Net.role === 'host') for (const q of Net.preys()) {
+      if (!q.alive) continue;
+      const d = dist(this.x, this.y, q.x, q.y) * (this.prey === q ? 0.8 : 1);
+      if (d < bd) { bd = d; best = q; }
+    }
+    return (this.prey = best);
+  }
+
   update(dt) {
-    const w = G.world, p = G.player;
+    const w = G.world, p = this.pickPrey();
     if (this.state === 'dormant') {
       if (G.time >= this.wakeAt) {
         this.setState('roam');
@@ -488,8 +504,8 @@ class Monster {
       const i = my * W + mx;
       // no open way there (a sealed pocket): give up on that spot and head back toward you
       if (!(c[i] < Infinity) && this.flowT > 0.2) {
-        const pi = Math.floor(G.player.y / TILE) * W + Math.floor(G.player.x / TILE);
-        if (this.flow.target !== pi) { this.flowT = 0; this.target.x = G.player.x; this.target.y = G.player.y; }
+        const pi = Math.floor(p.y / TILE) * W + Math.floor(p.x / TILE);
+        if (this.flow.target !== pi) { this.flowT = 0; this.target.x = p.x; this.target.y = p.y; }
         else this.flowT = 1.5; // even you are out of reach: wait a moment before trying again
       }
       let best = -1, bc = c[i] < Infinity ? c[i] : -1;
@@ -554,7 +570,7 @@ class Monster {
       if (this.attackCd <= 0) {
         this.attackCd = 1.0; this.mouth = 1; this.swipe = Math.random() < 0.5 ? 0 : 1;
         const v = this.audio();
-        Sound.bite(0.7, v.pan);
+        Sound.bite(p === G.player ? 0.7 : 0.7 * v.vol, v.pan);
         p.hurt(20 + this.minutes() * 2.5, this.x, this.y, 'monster');
       }
       if (pd < this.r + p.r) { // don't overlap
@@ -566,6 +582,7 @@ class Monster {
     for (const tr of G.traps) {
       if (tr.armed && dist(tr.x, tr.y, this.x, this.y) < 15) {
         tr.armed = false; this.stun(3.2);
+        Net.edit('q', tr.x, tr.y);
         const v = this.audio();
         Sound.trap(Math.max(0.3, v.vol), v.pan); Sound.growl(Math.max(0.3, v.vol), v.pan);
         G.fx.burst(14, () => ({ x: tr.x, y: tr.y, vx: rr(-140, 140), vy: rr(-140, 140), life: rr(0.2, 0.5), size: 1.3, col: '#ffd27a', glow: true, shape: 'l', drag: 4 }));
@@ -591,19 +608,57 @@ class Monster {
     this.updateLegs(dt);
   }
 
+  // in a friend's game the host runs the monster: this copy follows what the host says, with the sounds
+  puppet(dt) {
+    const s = this.net;
+    if (!s) return;
+    const prev = this.state;
+    if (prev !== s.state) {
+      this.state = s.state; this.stateT = 0;
+      const v = this.audio();
+      if (prev === 'dormant') { Sound.growl(Math.max(0.35, v.vol), v.pan); Sound.rumble(0.5, v.pan); G.toast('Something woke up in the deep.', 'dread'); }
+      else if (s.state === 'stare') { this.stareLen = 1.2; this.tiltDir = s.tilt || 1; this.clickT = 0; }
+      else if (s.state === 'hunt') {
+        if (prev === 'stare') this.charge(dist(this.x, this.y, G.player.x, G.player.y));
+        else if (v.vol > 0.05) Sound.screech(Math.max(0.3, v.vol), v.pan);
+      }
+    } else this.stateT += dt;
+    if (this.state === 'dormant') { this.x = s.x; this.y = s.y; return; }
+    const ox = this.x, oy = this.y;
+    if (Math.hypot(s.x - this.x, s.y - this.y) > 160) { this.x = s.x; this.y = s.y; }
+    const k = Math.min(1, dt * 10);
+    this.x += (s.x - this.x) * k; this.y += (s.y - this.y) * k;
+    this.vx = (this.x - ox) / Math.max(dt, 1e-3); this.vy = (this.y - oy) / Math.max(dt, 1e-3);
+    this.face += angDiff(this.face, s.face) * k;
+    if (s.mouth > this.mouth + 0.3) this.swipe = s.swipe;
+    this.mouth = s.mouth; this.breaking = s.brk ? 1 : -1; this.stunT = s.stun ? 0.1 : 0; this.lunge = s.lunge;
+    if (this.state === 'stare') {
+      this.jaw = Math.min(1, this.stateT / this.stareLen) * 0.85;
+      this.clickT -= dt;
+      if (this.clickT <= 0) { this.clickT = 0.45; const v = this.audio(); Sound.clicks(Math.max(0.25, v.vol) * 0.7, v.pan, true); }
+    }
+    if (s.brk) {
+      this.breakT -= dt;
+      if (this.breakT <= 0) { this.breakT = 0.42; const v = this.audio(); Sound.pound(Math.max(0.12, v.vol), v.pan); G.shake = Math.max(G.shake, v.vol * 4); }
+    }
+    this.growlT -= dt;
+    if (this.growlT <= 0) { this.growlT = this.state === 'hunt' ? rr(2.5, 5) : rr(6, 13); const v = this.audio(); if (v.vol > 0.03) Sound.growl(v.vol * 0.9, v.pan); }
+    this.updateLegs(dt);
+  }
+
   // the scream, the screen tears, and it runs at you
   charge(pd) {
     this.setState('hunt');
     this.rage = 3.5; this.screechCd = 16; this.jaw = 1;
     const v = this.audio();
     Sound.shriek(Math.max(0.45, v.vol), v.pan);
-    const seen = pd < 16 * TILE && G.world.los(this.x, this.y, G.player.x, G.player.y);
+    const seen = dist(this.x, this.y, G.player.x, G.player.y) < 16 * TILE && G.world.los(this.x, this.y, G.player.x, G.player.y);
     G.shake = Math.max(G.shake, seen ? 12 : 6);
     if (seen) { G.scare = Math.max(G.scare || 0, 1); G.punch = 1; G.flash = Math.max(G.flash, 0.55); }
   }
   pickRoam() {
     // a quiet "director": it wanders, but drifts toward where you are
-    const w = G.world, p = G.player;
+    const w = G.world, p = this.prey || G.player;
     const ptx = Math.floor(p.x / TILE), pty = Math.floor(p.y / TILE);
     // far away, it simply heads for you (it can smell the lamp oil); close by, it circles and searches
     if (Math.hypot(p.x - this.x, p.y - this.y) > 22 * TILE) { this.target.x = p.x + rr(-3, 3) * TILE; this.target.y = p.y + rr(-3, 3) * TILE; return; }
@@ -637,7 +692,7 @@ class Monster {
 
   updateLegs(dt) {
     // walk cycle: one footstep every half turn of the gait phase
-    const p = G.player, sp = Math.hypot(this.vx, this.vy);
+    const p = this.prey || G.player, sp = Math.hypot(this.vx, this.vy);
     const before = Math.floor(this.gait / Math.PI);
     // hunting at a run, it drops onto all fours
     const wantCrawl = this.state === 'hunt' && this.breaking < 0 && this.mouth <= 0 && sp > 70 && dist(this.x, this.y, p.x, p.y) > 4.5 * TILE ? 1 : 0;
