@@ -66,6 +66,9 @@ const ITEMS = {
 };
 const HAMMER_ORDER = ['mallet', 'stonehammer', 'warhammer', 'runehammer'];
 const PICK_ORDER = ['rustypick', 'ironpick', 'crystalpick', 'wraithpick'];
+// every tool and relic you can find, roughly weakest first
+const UNIQUE_ORDER = ['stonehammer', 'satchel', 'ironpick', 'boots', 'canteen', 'warhammer', 'lamp', 'charm', 'crystalpick', 'runehammer', 'wraithpick'];
+const CRATE_UNIQUE = 0.22; // chance a crate also holds a tool or relic you don't have
 const USE_ORDER = ['flask', 'energy', 'beans', 'jerky', 'glowcap', 'bandage', 'medkit', 'flare'];
 
 // ---------- what you can build ----------

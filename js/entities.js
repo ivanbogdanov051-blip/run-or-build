@@ -28,6 +28,7 @@ class Player {
   count(id) { return this.inv[id] || 0; }
   canAfford(cost) { for (const k in cost) if (this.count(k) < cost[k]) return false; return true; }
   spend(cost) { for (const k in cost) this.inv[k] -= cost[k]; G.ui.dirty = true; }
+  owns(id) { return this.hammers.has(id) || this.picks.has(id) || this.relics.has(id); }
   give(id, n = 1) {
     const it = ITEMS[id];
     if (it.kind === 'hammer') {
@@ -53,7 +54,7 @@ class Player {
     if (this.exhausted && this.stam > 35) this.exhausted = false;
     this.sprinting = inp.sprint && mag > 0.2 && !this.exhausted && this.stam > 0;
     const starving = this.hunger <= 0 || this.thirst <= 0;
-    let sp = this.sprinting ? 225 : 98;
+    let sp = this.sprinting ? 275 : 98;
     if (onWater) sp *= 0.62;
     if (starving) sp *= 0.85;
     if (this.hp < 25) sp *= 0.92;
@@ -353,6 +354,8 @@ class Monster {
     this.stateT = 0; this.mouth = 0; this.breakT = 0; this.lunge = 0; this.directBlock = 0; this.stuckT = 0;
     // humanoid body: walk cycle, how far the arms reach out for you, head twitches, which arm swipes
     this.gait = 0; this.gaitAmp = 0; this.reach = 0; this.twitchT = 0; this.twitchA = 0; this.swipe = 0;
+    // scares: it stops and stares before it charges, drops onto all fours to run you down, clicks in its throat
+    this.crawl = 0; this.jaw = 0; this.stareLen = 1; this.tiltDir = 1; this.clickT = rr(2, 5);
     // cost of a tile = time to get through it, in "tiles walked" (one tile takes about 0.28 s at hunting speed).
     // The cave's own rock stops it: it can only smash what you built (and crates).
     this.costFn = (i) => {
@@ -407,13 +410,12 @@ class Monster {
     const sight = 11 * TILE * (p.relics.has('charm') ? 0.65 : 1);
     this.sees = p.alive && pd < sight && w.los(this.x, this.y, p.x, p.y);
     if (this.sees) {
-      if (this.state !== 'hunt' && this.screechCd <= 0) {
-        const v = this.audio();
-        Sound.screech(Math.max(0.4, v.vol), v.pan);
-        this.rage = 3; this.screechCd = 16;
-        G.shake = Math.max(G.shake, 6);
+      if (this.state !== 'hunt' && this.state !== 'stare' && this.screechCd <= 0) {
+        // it freezes and stares at you first... unless you are already right there
+        if (pd > 4 * TILE) { this.setState('stare'); this.stareLen = rr(0.9, 1.5); this.tiltDir = Math.random() < 0.5 ? -1 : 1; this.clickT = 0; }
+        else this.charge(pd);
       }
-      this.setState('hunt');
+      if (this.state !== 'stare') this.setState('hunt');
       this.target.x = p.x; this.target.y = p.y;
       this.lastSeen = G.time;
     }
@@ -424,6 +426,17 @@ class Monster {
       this.target.x = fl.x; this.target.y = fl.y;
     } else if (this.state === 'distracted') {
       this.setState('search');
+    }
+    if (this.state === 'stare') {
+      // stock still, head slowly tilting, jaw slowly dropping... then it comes
+      this.vx = damp(this.vx, 0, 10, dt); this.vy = damp(this.vy, 0, 10, dt);
+      w.moveCircle(this, this.vx * dt, this.vy * dt);
+      this.face += angDiff(this.face, Math.atan2(p.y - this.y, p.x - this.x)) * Math.min(1, dt * 5);
+      this.jaw = Math.min(1, this.stateT / this.stareLen) * 0.85;
+      this.clickT -= dt;
+      if (this.clickT <= 0) { this.clickT = 0.45; const v = this.audio(); Sound.clicks(Math.max(0.25, v.vol) * 0.7, v.pan, true); }
+      if (this.stateT > this.stareLen || pd < 3.5 * TILE || (!this.sees && this.stateT > 0.35)) this.charge(pd);
+      else { this.updateLegs(dt); return; }
     }
     const atTarget = dist(this.x, this.y, this.target.x, this.target.y) < TILE * 0.8;
     if (this.state === 'hunt' && !this.sees) {
@@ -448,6 +461,7 @@ class Monster {
     let sp = { roam: 90, search: 104, hunt: 122, distracted: 112 }[this.state] || 80;
     sp += Math.min(42, this.minutes() * 5);
     if (this.rage > 0) sp *= 1.2;
+    sp *= 1 + this.crawl * 0.1; // scuttling on all fours
     if (w.tileAt(this.x, this.y) === T.WATER) sp *= 0.75;
     for (const tc of G.torches) if (dist(tc.x, tc.y, this.x, this.y) < 115) { sp *= 0.6; break; }
     this.speedNow = sp;
@@ -561,6 +575,13 @@ class Monster {
     }
 
     // ---- sounds ----
+    // close by, out of sight, you hear it clicking
+    this.clickT -= dt;
+    if (this.clickT <= 0) {
+      this.clickT = rr(2.5, 6);
+      const v = this.audio();
+      if (!this.sees && pd < 12 * TILE && v.vol > 0.05) Sound.clicks(v.vol * 0.8, v.pan, false);
+    }
     this.growlT -= dt;
     if (this.growlT <= 0) {
       this.growlT = this.state === 'hunt' ? rr(2.5, 5) : rr(6, 13);
@@ -570,6 +591,16 @@ class Monster {
     this.updateLegs(dt);
   }
 
+  // the scream, the screen tears, and it runs at you
+  charge(pd) {
+    this.setState('hunt');
+    this.rage = 3.5; this.screechCd = 16; this.jaw = 1;
+    const v = this.audio();
+    Sound.shriek(Math.max(0.45, v.vol), v.pan);
+    const seen = pd < 16 * TILE && G.world.los(this.x, this.y, G.player.x, G.player.y);
+    G.shake = Math.max(G.shake, seen ? 12 : 6);
+    if (seen) { G.scare = Math.max(G.scare || 0, 1); G.punch = 1; G.flash = Math.max(G.flash, 0.55); }
+  }
   pickRoam() {
     // a quiet "director": it wanders, but drifts toward where you are
     const w = G.world, p = G.player;
@@ -593,7 +624,7 @@ class Monster {
   hear(x, y) {
     if (this.state === 'dormant') return;
     if (this.state === 'hunt') { if (!this.sees) { this.target.x = x; this.target.y = y; this.lastSeen = Math.max(this.lastSeen, G.time - 3); } return; }
-    if (this.state === 'distracted') return;
+    if (this.state === 'distracted' || this.state === 'stare') return;
     this.setState('search');
     this.target.x = x + rr(-1, 1) * TILE; this.target.y = y + rr(-1, 1) * TILE;
   }
@@ -608,7 +639,11 @@ class Monster {
     // walk cycle: one footstep every half turn of the gait phase
     const p = G.player, sp = Math.hypot(this.vx, this.vy);
     const before = Math.floor(this.gait / Math.PI);
-    this.gait += (sp * dt) / 13;
+    // hunting at a run, it drops onto all fours
+    const wantCrawl = this.state === 'hunt' && this.breaking < 0 && this.mouth <= 0 && sp > 70 && dist(this.x, this.y, p.x, p.y) > 4.5 * TILE ? 1 : 0;
+    this.crawl = damp(this.crawl, wantCrawl, 5, dt);
+    this.gait += (sp * dt) / lerp(13, 9.5, this.crawl);
+    if (this.state !== 'stare') this.jaw = damp(this.jaw, this.state === 'hunt' ? 0.3 + Math.sin(G.time * 5) * 0.1 : 0, 3, dt);
     this.gaitAmp = damp(this.gaitAmp, clamp(sp / 70, 0, 1), 8, dt);
     if (Math.floor(this.gait / Math.PI) !== before && sp > 8) {
       const v = this.audio();
@@ -630,14 +665,17 @@ class Monster {
   // limb positions in the monster's own frame (x = forward, y = to its right)
   pose() {
     const t = G.time, amp = this.gaitAmp, sw = Math.sin(this.gait);
-    const foot = [-2 + sw * 9 * amp, -2 - sw * 9 * amp];
+    const cr = this.crawl;
+    const foot = [lerp(-2, -6, cr) + sw * 9 * amp, lerp(-2, -6, cr) - sw * 9 * amp];
     const hand = [];
     for (let k = 0; k < 2; k++) {
       const s = k ? 1 : -1;
       // long arms hang forward and swing against the leg on the same side
       let x = 11 + (k ? sw : -sw) * 6 * amp + Math.sin(t * 2.1 + k) * 1.2, y = s * 14.5;
-      x = lerp(x, 25, this.reach); y = lerp(y, s * 8.5, this.reach);
-      let ext = this.reach; // seen from above, a hanging arm looks short; it stretches out when it reaches or strikes
+      let ext = this.reach;
+      // on all fours: hands slap down far ahead, each moving with the opposite foot
+      if (cr > 0.01) { x = lerp(x, 19 + (k ? sw : -sw) * 9 * amp, cr); y = lerp(y, s * 12.5, cr); ext = lerp(ext, 0.92, cr); }
+      x = lerp(x, 25, this.reach); y = lerp(y, s * 8.5, this.reach); ext = Math.max(ext, this.reach); // seen from above, a hanging arm looks short; it stretches out when it reaches or strikes
       if (this.breaking >= 0) { const hit = Math.max(0, Math.sin(t * 11 + k * Math.PI)); x = 12 + hit * 15; y = s * (12 - hit * 5); ext = hit; }
       if (this.mouth > 0 && this.swipe === k) {
         const e = Math.min(1, (1 - this.mouth) * 1.8), wgt = Math.min(1, this.mouth * 3);
@@ -645,8 +683,11 @@ class Monster {
       }
       hand.push([x, y, ext]);
     }
-    const hx = 10 + this.reach * 2.5 + Math.sin(t * 3.2) * 0.4;
-    return { foot, hand, hx, ha: this.twitchT > 0 ? this.twitchA : Math.sin(t * 0.9 + this.id) * 0.08 };
+    const hx = 10 + this.reach * 2.5 + cr * 4 + Math.sin(t * 3.2) * 0.4;
+    let ha = this.twitchT > 0 ? this.twitchA : Math.sin(t * 0.9 + this.id) * 0.08;
+    // staring: the head cocks slowly over to one side, trembling
+    if (this.state === 'stare') ha = this.tiltDir * Math.min(1, this.stateT * 1.1) * 1.05 + Math.sin(t * 37) * 0.04;
+    return { foot, hand, hx, ha };
   }
 
   draw(ctx) {
@@ -763,9 +804,9 @@ class Monster {
     ctx.beginPath(); ctx.ellipse(5, -1.8, 0.8, 1.2, 0.5, 0, TAU); ctx.fill();
     ctx.fillStyle = '#0a0706';
     for (const s of [-1, 1]) { ctx.beginPath(); ctx.ellipse(4.4, s * 2.3, 1.7, 1.3, 0, 0, TAU); ctx.fill(); }
-    if (this.mouth > 0 || this.breaking >= 0) {
+    if (this.mouth > 0 || this.breaking >= 0 || this.jaw > 0.05) {
       // the jaw drops far too wide
-      const o = Math.max(this.mouth, this.breaking >= 0 ? 0.4 + Math.sin(t * 20) * 0.25 : 0);
+      const o = Math.max(this.mouth, this.jaw, this.breaking >= 0 ? 0.4 + Math.sin(t * 20) * 0.25 : 0);
       ctx.fillStyle = '#3a0605'; ctx.beginPath(); ctx.ellipse(7 + o * 1.5, 0, 1.6 + o * 2.4, 2 + o * 1.8, 0, 0, TAU); ctx.fill();
       ctx.fillStyle = '#d8cfc0';
       for (let i = 0; i < 5; i++) {
@@ -789,7 +830,7 @@ class Monster {
     const f = this.face, cf = Math.cos(f), sf = Math.sin(f);
     const bx = this.x + cf * this.lunge, by = this.y + sf * this.lunge;
     const blink = (Math.sin(G.time * 0.7 + this.id * 3) > 0.985) ? 0.1 : 1;
-    const hot = this.state === 'hunt' ? 1 + Math.sin(G.time * 9) * 0.15 : 0.7, R = 11 * this.size;
+    const hot = this.state === 'stare' ? 1.6 + Math.random() * 0.3 : this.state === 'hunt' ? 1 + Math.sin(G.time * 9) * 0.15 : 0.7, R = 11 * this.size * (this.state === 'stare' ? 1.35 : 1);
     ctx.globalCompositeOperation = 'lighter';
     for (const [lx, ly] of this.eyeLocal()) {
       const ex = bx + cf * lx - sf * ly, ey = by + sf * lx + cf * ly;

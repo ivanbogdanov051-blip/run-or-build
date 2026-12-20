@@ -221,6 +221,31 @@ const Sound = (() => {
       ws.connect(bp); bp.connect(g); g.connect(out(vol * 0.35, pan, 0.8));
       noise({ dur: 0.9, type: 'bandpass', freq: 2400, Q: 1, vol: vol * 0.3, pan, wet: 0.8 });
     },
+    // wet clicking deep in its throat: you hear it before you see it
+    clicks(vol, pan, fast) {
+      if (!ac || !can('clicks', 0.4)) return;
+      const n = fast ? ri(10, 16) : ri(5, 10);
+      let d = 0;
+      for (let i = 0; i < n; i++) {
+        d += fast ? rr(0.025, 0.05) : rr(0.04, 0.1);
+        noise({ dur: 0.016, type: 'bandpass', freq: rr(1300, 2600), Q: 9, vol: vol * rr(0.55, 1), pan, wet: 0.55, delay: d });
+      }
+      tone({ freq: rr(85, 115), freqEnd: 62, type: 'sawtooth', lp: 320, dur: d + 0.1, vol: vol * 0.16, pan, wet: 0.4, attack: 0.05 });
+    },
+    // the scream when it stops staring and charges: two throats, a boom, tearing air
+    shriek(vol, pan) {
+      this.screech(vol, pan);
+      tone({ freq: 50, freqEnd: 24, dur: 1.0, vol: vol * 0.9, wet: 0.5 });
+      noise({ dur: 0.55, type: 'highpass', freq: 3200, freqEnd: 900, vol: vol * 0.35, pan, wet: 0.6 });
+      tone({ freq: 1950, freqEnd: 820, type: 'sawtooth', lp: 3600, dur: 0.85, vol: vol * 0.07, pan, delay: 0.13, wet: 0.8, attack: 0.05 });
+    },
+    // when it gets you
+    scare() {
+      this.screech(1, 0);
+      noise({ dur: 0.8, type: 'bandpass', freq: 1700, Q: 0.6, vol: 0.9, wet: 0.35 });
+      tone({ freq: 72, freqEnd: 26, type: 'sawtooth', lp: 420, dur: 1.3, vol: 0.85, wet: 0.5 });
+      tone({ freq: 2300, freqEnd: 700, type: 'square', lp: 4200, dur: 0.6, vol: 0.06, delay: 0.05, wet: 0.7 });
+    },
     bite(vol, pan) {
       noise({ dur: 0.12, type: 'bandpass', freq: 1200, Q: 1, vol, pan, wet: 0.3 });
       tone({ freq: 140, freqEnd: 60, type: 'sawtooth', lp: 600, dur: 0.2, vol: vol * 0.6, pan });

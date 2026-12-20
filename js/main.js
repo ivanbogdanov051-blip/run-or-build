@@ -9,7 +9,7 @@ const G = {
   world: null, player: null, monsters: [], pickups: [], torches: [], traps: [], flares: [], candles: [], decals: [],
   fx: null, floats: null, ui: UI,
   cam: { x: 0, y: 0, z: 2 }, W: 1, H: 1, dpr: 1,
-  shake: 0, flash: 0, pulse: 0, hbT: 0, dripT: 1, rumbleT: 50, whisperT: 90, moteT: 0,
+  shake: 0, flash: 0, pulse: 0, scare: 0, punch: 0, blackout: 0, phantomT: 40, phantoms: [], deathT: -1, hbT: 0, dripT: 1, rumbleT: 50, whisperT: 90, moteT: 0,
   nextSpawn: 300, monsterCount: 0, target: null, lights: [], glowTiles: [],
   toast(t, k) { UI.toast(t, k); },
 };
@@ -46,7 +46,7 @@ function newGame(seed) {
   G.player = new Player(gen.spawn.x * TILE + 16, gen.spawn.y * TILE + 16);
   G.monsters = []; G.pickups = []; G.torches = []; G.traps = []; G.flares = []; G.candles = []; G.decals = [];
   G.fx = new Particles(); G.floats = new FloatTexts();
-  G.time = 0; G.shake = 0; G.flash = 0; G.pulse = 0; G.nextSpawn = 300; G.monsterCount = 0; G.warned = false;
+  G.time = 0; G.shake = 0; G.flash = 0; G.pulse = 0; G.scare = 0; G.punch = 0; G.blackout = 0; G.phantomT = rr(14, 24); G.phantoms = []; G.deathT = -1; G.nextSpawn = 300; G.monsterCount = 0; G.warned = false;
   G.cam.x = G.player.x; G.cam.y = G.player.y;
   populate(gen);
   // the first monster sleeps in a cavern far away, but not so far that it never finds you
@@ -91,9 +91,12 @@ function populate(gen) {
   const spots = [...gen.rooms.slice(1, -1).map((r) => ({ x: r.cx, y: r.cy, d: r.d })), ...gen.deadEnds].sort((a, b) => a.d - b.d);
   const uniques = [['stonehammer', 0.18], ['satchel', 0.28], ['ironpick', 0.36], ['boots', 0.44], ['canteen', 0.5], ['warhammer', 0.58],
     ['lamp', 0.64], ['charm', 0.72], ['crystalpick', 0.8], ['runehammer', 0.9], ['wraithpick', 0.97]];
-  for (const [id, f] of uniques) {
-    let k = Math.floor(f * (spots.length - 1));
-    while (used.has(k) && k < spots.length - 1) k++;
+  const copies = Math.max(2, Math.round(A * 0.8));
+  for (let c = 0; c < copies; c++) for (const [id, f0] of uniques) {
+    const f = f0 * (0.45 + 0.55 * c / (copies - 1)) + (rng() - 0.5) * 0.06;
+    let k = clamp(Math.floor(f * (spots.length - 1)), 0, spots.length - 1);
+    for (let s = 0; s < spots.length && used.has(k); s++) k = (k + 1) % spots.length;
+    if (used.has(k)) continue;
     used.add(k);
     const s = spots[k];
     if (!s) continue;
@@ -146,6 +149,11 @@ function populate(gen) {
     addDecal('skeleton', o.x * TILE + 16, o.y * TILE + 16, 30, rng() * TAU, 1);
     const [id, n] = rollLoot(LOOT_CRATE, rng);
     G.pickups.push(mkPickup(id, n, o.x * TILE + 16 + rr(-10, 10), o.y * TILE + 16 + rr(-10, 10)));
+    if (rng() < 0.4) {
+      const u = UNIQUE_ORDER[Math.floor(rng() * rng() * UNIQUE_ORDER.length)];
+      const pk = mkPickup(u, 1, o.x * TILE + 16 + rr(-10, 10), o.y * TILE + 16 + rr(-10, 10)); pk.unique = true; pk.glow = false;
+      G.pickups.push(pk);
+    }
   }
   const words = [...WRITINGS].sort(() => rng() - 0.5);
   for (let k = 0; k < n(10); k++) {
@@ -196,6 +204,16 @@ G.throwFlare = (p) => {
   Sound.flare();
   G.toast('Flare thrown. It will go for the light.', '');
 };
+// a random tool or relic you don't own yet, the weaker ones more likely
+G.rollUnique = () => {
+  const p = G.player, list = UNIQUE_ORDER.filter((id) => !p.owns(id));
+  if (!list.length) return null;
+  let tot = 0;
+  const wts = list.map((id) => { const v = 1 / (1 + UNIQUE_ORDER.indexOf(id) * 0.18); tot += v; return v; });
+  let r = Math.random() * tot;
+  for (let i = 0; i < list.length; i++) { r -= wts[i]; if (r <= 0) return list[i]; }
+  return list[list.length - 1];
+};
 G.spawnPickup = (id, n, x, y, pop) => {
   const pk = mkPickup(id, n, x, y);
   if (pop) { const a = Math.random() * TAU; pk.vx = Math.cos(a) * rr(30, 70); pk.vy = Math.sin(a) * rr(30, 70); pk.vz = rr(80, 140); pk.z = 2; }
@@ -216,6 +234,10 @@ G.breakTile = (tx, ty, by) => {
     const [id, n] = rollLoot(LOOT_CRATE);
     G.spawnPickup(id, n, cx, cy, true);
     if (Math.random() < 0.35) { const [id2, n2] = rollLoot(LOOT_CRATE); G.spawnPickup(id2, n2, cx, cy, true); }
+    if (Math.random() < CRATE_UNIQUE) {
+      const u = G.rollUnique();
+      if (u) { G.spawnPickup(u, 1, cx, cy, true); G.pickups[G.pickups.length - 1].unique = true; }
+    }
   }
   w.setTile(tx, ty, d.built || d.onFloor ? T.FLOOR : T.RUBBLE);
   const col = d.map;
@@ -236,6 +258,13 @@ G.gameOver = () => {
   G.state = 'dead';
   Sound.setTension(0);
   const p = G.player;
+  if (p.cause === 'monster') {
+    G.deathT = 0; Sound.scare(); G.scare = 1;
+    // nothing between you and its face
+    const hud = document.getElementById('hud');
+    hud.style.visibility = 'hidden';
+    setTimeout(() => { hud.style.visibility = ''; }, 1400);
+  }
   let best = 0;
   try { best = +localStorage.getItem('rob_best') || 0; if (G.time > best) localStorage.setItem('rob_best', String(G.time)); } catch (_) {}
   const title = { monster: 'It caught you', starved: 'You starved in the dark', thirst: 'You died of thirst' }[p.cause] || 'You died';
@@ -327,8 +356,16 @@ function update(dt) {
     }
     if (playing && p.alive && pk.z < 3 && dist(pk.x, pk.y, p.x, p.y) < 20) {
       G.pickups.splice(i, 1);
-      p.give(pk.id, pk.n);
       const it = ITEMS[pk.id];
+      if (pk.unique && p.owns(pk.id)) {
+        // you already have one: take it apart
+        const tier = UNIQUE_ORDER.indexOf(pk.id);
+        p.give('iron', 2); if (tier >= 5) p.give('crystal', 1); if (Math.random() < 0.5) p.give('bandage', 1);
+        Sound.pickup(false);
+        G.floats.add(pk.x, pk.y - 8, `spare ${it.name.toLowerCase()}: salvaged for parts`, '#ffd890');
+        continue;
+      }
+      p.give(pk.id, pk.n);
       if (pk.unique) {
         p.stats.found++;
         Sound.pickup(true);
@@ -411,6 +448,27 @@ function update(dt) {
     if (G.hbT <= 0) { G.hbT = lerp(1.15, 0.38, tension); Sound.heartbeat(0.2 + tension * 0.5); G.pulse = 1; }
   }
   G.pulse = Math.max(0, G.pulse - dt * 2.5);
+  G.scare = Math.max(0, G.scare - dt * 1.5);
+  G.punch = Math.max(0, G.punch - dt * 3);
+  if (G.deathT >= 0) G.deathT += dt;
+  // close to it, your light starts to die: it stutters, then cuts out for moments at a time
+  G.near = playing && p.alive ? clamp(1 - nd / (10 * TILE), 0, 1) : 0;
+  G.blackout -= dt;
+  if (G.near > 0 && G.blackout < -0.7 && Math.random() < dt * G.near * 0.9) G.blackout = rr(0.1, 0.4) * (0.6 + G.near);
+  // something watching you from the dark... that is gone when you look
+  G.phantomT -= dt;
+  if (playing && p.alive && G.phantomT <= 0) {
+    G.phantomT = rr(30, 70);
+    if (G.monsters.some((m) => m.state !== 'dormant') && nd > 14 * TILE) spawnPhantom();
+  }
+  for (let i = G.phantoms.length - 1; i >= 0; i--) {
+    const ph = G.phantoms[i];
+    ph.t += dt;
+    const a = Math.atan2(ph.y - p.y, ph.x - p.x), d = dist(ph.x, ph.y, p.x, p.y);
+    const lit = Math.abs(angDiff(p.face, a)) < 0.5 && d < 300 || d < 90;
+    if (lit && !ph.gone) { ph.gone = true; ph.life = ph.t + 0.12; Sound.whisper(0.2, clamp((ph.x - p.x) / (9 * TILE), -1, 1)); }
+    if (ph.t > ph.life) G.phantoms.splice(i, 1);
+  }
   G.flash = Math.max(0, G.flash - dt * 2.2);
   G.shake = Math.max(0, G.shake - dt * 18);
   G.nearDist = nd;
@@ -425,6 +483,106 @@ function update(dt) {
   if (playing) UI.update();
 }
 
+function spawnPhantom() {
+  const p = G.player, w = G.world;
+  for (let k = 0; k < 50; k++) {
+    // just outside your beam, at the edge of what you can see
+    const a = p.face + (Math.random() < 0.5 ? -1 : 1) * rr(0.75, 1.5), d = rr(5, 8.5) * TILE;
+    const x = p.x + Math.cos(a) * d, y = p.y + Math.sin(a) * d;
+    if (w.solid(Math.floor(x / TILE), Math.floor(y / TILE)) || !w.los(p.x, p.y, x, y)) continue;
+    if (G.torches.some((t) => dist(t.x, t.y, x, y) < 200)) continue;
+    G.phantoms.push({ x, y, t: 0, life: rr(1.6, 3), face: Math.atan2(p.y - y, p.x - x), gone: false });
+    Sound.clicks(0.22, clamp((x - p.x) / (9 * TILE), -1, 1), false);
+    return;
+  }
+}
+
+// a glitch: the picture tears sideways in strips, with a red ghost
+function tearScreen(k) {
+  const W = G.W, H = G.H, n = Math.ceil(9 * k);
+  for (let i = 0; i < n; i++) {
+    const sh = rr(3, 46) * G.dpr, y = Math.random() * (H - sh), off = rr(-1, 1) * 70 * k * G.dpr;
+    ctx.drawImage(canvas, 0, y, W, sh, off, y, W, sh);
+  }
+  ctx.globalCompositeOperation = 'lighter';
+  ctx.globalAlpha = 0.22 * k;
+  ctx.drawImage(canvas, rr(6, 14) * k * G.dpr, 0);
+  ctx.globalAlpha = 1;
+  ctx.globalCompositeOperation = 'source-over';
+  ctx.fillStyle = `rgba(90,0,0,${0.25 * k})`; ctx.fillRect(0, 0, W, H);
+}
+
+// when it gets you: its face, right up against yours
+function drawDeathFace(t) {
+  if (t < 0 || t > 1.4) return;
+  const W = G.W, H = G.H;
+  const k = t < 0.05 ? t / 0.05 : t > 1.05 ? 1 - (t - 1.05) / 0.35 : 1;
+  const u = (Math.min(W, H) / 100) * (1.0 + t * 0.3);
+  const jx = rr(-1, 1) * u * 1.6 * k, jy = rr(-1, 1) * u * 1.6 * k;
+  ctx.save();
+  ctx.globalAlpha = k;
+  ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H);
+  ctx.translate(W / 2 + jx, H / 2 + u * 4 + jy); ctx.scale(u, u); ctx.rotate(Math.sin(t * 23) * 0.03 + 0.08);
+  // hair behind the head
+  ctx.fillStyle = '#060404';
+  ctx.beginPath(); ctx.ellipse(0, -14, 40, 50, 0, 0, TAU); ctx.fill();
+  // a long, starved face with its jaw unhinged far too low
+  const g = ctx.createRadialGradient(-4, -22, 3, 0, -6, 46);
+  g.addColorStop(0, '#d6cdbd'); g.addColorStop(0.45, '#8e867a'); g.addColorStop(1, '#141210');
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.moveTo(-25, -22);
+  ctx.bezierCurveTo(-25, -48, 25, -48, 25, -22);
+  ctx.bezierCurveTo(26, -8, 21, 2, 18, 10);
+  ctx.bezierCurveTo(17, 24, 14, 40, 6, 47);
+  ctx.quadraticCurveTo(0, 50, -6, 47);
+  ctx.bezierCurveTo(-14, 40, -17, 24, -18, 10);
+  ctx.bezierCurveTo(-21, 2, -26, -8, -25, -22);
+  ctx.fill();
+  // hollow cheeks
+  ctx.fillStyle = 'rgba(20,16,14,0.55)';
+  for (const s of [-1, 1]) { ctx.beginPath(); ctx.ellipse(s * 17, 6, 4.5, 11, s * -0.2, 0, TAU); ctx.fill(); }
+  // the mouth: a black pit, teeth pointing every way
+  ctx.fillStyle = '#120202';
+  ctx.beginPath(); ctx.ellipse(0, 18, 11.5, 24 + Math.sin(t * 30) * 0.8, 0, 0, TAU); ctx.fill();
+  ctx.fillStyle = '#3d0605'; ctx.beginPath(); ctx.ellipse(0, 24, 7, 13, 0, 0, TAU); ctx.fill();
+  ctx.fillStyle = '#ddd3c2';
+  for (let i = 0; i < 9; i++) {
+    const a = Math.PI + 0.25 + (i / 8) * (Math.PI - 0.5), tx = Math.cos(a) * 11, ty = 18 + Math.sin(a) * 23;
+    const ix = Math.cos(a) * 5.5, iy = 18 + Math.sin(a) * 13 + (i % 2) * 2.5;
+    ctx.beginPath(); ctx.moveTo(tx - 1.6, ty); ctx.lineTo(ix, iy); ctx.lineTo(tx + 1.6, ty); ctx.fill();
+    // and the same from the lower jaw, pointing up
+    ctx.beginPath(); ctx.moveTo(tx - 1.4, 36 - ty); ctx.lineTo(ix * 0.9, 36 - iy + 1.5); ctx.lineTo(tx + 1.4, 36 - ty); ctx.fill();
+  }
+  // blood running from the corners of the mouth and down the chin
+  ctx.fillStyle = 'rgba(110,8,6,0.85)';
+  for (const [x, y, w2, h2] of [[-10, 26, 2, 14], [9, 30, 1.6, 12], [-3, 44, 2.2, 8], [4, 45, 1.4, 6]]) { ctx.beginPath(); ctx.ellipse(x, y, w2, h2, 0, 0, TAU); ctx.fill(); }
+  // nose: two slits
+  ctx.fillStyle = '#16100e';
+  for (const s of [-1, 1]) { ctx.beginPath(); ctx.ellipse(s * 2.2, -9, 0.9, 2.4, s * 0.3, 0, TAU); ctx.fill(); }
+  // sunken black eye pits
+  ctx.fillStyle = '#050303';
+  for (const s of [-1, 1]) { ctx.beginPath(); ctx.ellipse(s * 10.5, -22, 7.5, 8.5, s * 0.35, 0, TAU); ctx.fill(); }
+  // wet black hair hanging down over the face
+  ctx.strokeStyle = '#060404'; ctx.lineCap = 'round';
+  for (let i = 0; i < 16; i++) {
+    const x0 = -26 + i * 3.5, len = 30 + ((i * 37) % 23), sway = Math.sin(t * 6 + i) * 1.5;
+    if (Math.abs(x0) < 9) continue;
+    ctx.lineWidth = 1.6 + (i % 3) * 0.8;
+    ctx.beginPath(); ctx.moveTo(x0 * 0.9, -44); ctx.quadraticCurveTo(x0 * 1.1 + sway, -20, x0 * 1.05 + sway * 1.5, -44 + len); ctx.stroke();
+  }
+  // the eyes: tiny red points that burn
+  ctx.globalCompositeOperation = 'lighter';
+  for (const s of [-1, 1]) {
+    const ex = s * 10, ey = -21;
+    const eg = ctx.createRadialGradient(ex, ey, 0, ex, ey, 9);
+    eg.addColorStop(0, `rgba(255,40,20,${0.9 * k})`); eg.addColorStop(1, 'rgba(255,0,0,0)');
+    ctx.fillStyle = eg; ctx.beginPath(); ctx.arc(ex, ey, 9, 0, TAU); ctx.fill();
+    ctx.fillStyle = `rgba(255,180,120,${k})`; ctx.beginPath(); ctx.arc(ex, ey, 1.3, 0, TAU); ctx.fill();
+  }
+  ctx.restore();
+}
+
 // ---------- rendering ----------
 function buildLights(view, camC) {
   const L = [], w = G.world, p = G.player;
@@ -432,7 +590,8 @@ function buildLights(view, camC) {
   const inView = (x, y, r) => dist(x, y, camC.x, camC.y) < vr + r;
   const lamp = p.relics.has('lamp') ? 1.4 : 1;
   let flick = 0.96 + Math.sin(G.time * 13) * 0.02 + Math.sin(G.time * 31) * 0.02;
-  if (G.nearDist < 7 * TILE && G.state === 'play' && Math.random() < 0.3) flick *= rr(0.15, 0.8);
+  if (G.blackout > 0) flick *= 0.05;
+  else if ((G.near || 0) > 0 && Math.random() < 0.12 + G.near * 0.35) flick *= rr(0.12, 0.85);
   if (p.alive) {
     const fx = p.x + Math.cos(p.face) * 5, fy = p.y + Math.sin(p.face) * 5;
     L.push({ x: p.x, y: p.y, r: 92 * lamp, i: 0.82 * flick, path: lightPath(w, { x: p.x, y: p.y, r: 92 * lamp, rays: 80, pen: 30 }, markExplored), col: [255, 205, 150], ci: 0.05 });
@@ -610,6 +769,19 @@ function drawEmissive(view) {
     if (Math.random() < 0.02) G.fx.add({ x: gt.x + rr(-14, 14), y: gt.y + rr(-14, 14), life: 0.6, size: 1.8, size2: 0.2, col: '#bff8ff', glow: true, drag: 0 });
   }
   ctx.globalCompositeOperation = 'source-over';
+  for (const ph of G.phantoms) {
+    const a = clamp(Math.min(ph.t / 0.4, (ph.life - ph.t) / 0.15), 0, 1) * (Math.sin(ph.t * 1.3) > 0.97 ? 0.1 : 1);
+    const cf = Math.cos(ph.face), sf = Math.sin(ph.face);
+    for (const s of [-1, 1]) {
+      const ex = ph.x + cf * 6 - sf * s * 3.6, ey = ph.y + sf * 6 + cf * s * 3.6;
+      const g = ctx.createRadialGradient(ex, ey, 0, ex, ey, 14);
+      g.addColorStop(0, `rgba(255,45,20,${0.55 * a})`); g.addColorStop(1, 'rgba(255,0,0,0)');
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(ex, ey, 14, 0, TAU); ctx.fill();
+      ctx.fillStyle = `rgba(255,130,90,${a})`; ctx.beginPath(); ctx.arc(ex, ey, 1.8, 0, TAU); ctx.fill();
+      ctx.globalCompositeOperation = 'source-over';
+    }
+  }
   // eyes in the dark: only if it could see you too
   for (const m of G.monsters) {
     if (m.state === 'dormant') continue;
@@ -641,7 +813,7 @@ function drawTarget() {
 }
 
 function render() {
-  const W = G.W, H = G.H, z = G.cam.z;
+  const W = G.W, H = G.H, z = G.cam.z * (1 + G.punch * G.punch * 0.12);
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H);
   if (!G.world) return;
@@ -678,6 +850,8 @@ function render() {
   ctx.translate(-ox, -oy); ctx.fillRect(0, 0, W + 160, H + 160);
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.globalAlpha = 1;
+  drawDeathFace(G.deathT);
+  if (G.scare > 0.03) tearScreen(G.scare);
 }
 
 // ---------- loop ----------
