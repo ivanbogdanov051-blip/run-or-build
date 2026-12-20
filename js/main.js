@@ -227,7 +227,7 @@ G.noise = (x, y, radiusTiles) => {
   if (Net.role === 'guest') { Net.sendNoise(x, y, radiusTiles); return; } // the host's monsters hear it
   for (const m of G.monsters) if (dist(x, y, m.x, m.y) < radiusTiles * TILE) m.hear(x, y);
 };
-G.select = (i) => { if (!G.player) return; G.player.sel = (i + BUILDS.length) % BUILDS.length; UI.dirty = true; };
+G.select = (i) => { if (!G.player) return; G.player.sel = (i + BUILDS.length) % BUILDS.length; UI.lastSel = -1; UI.dirty = true; }; // the chosen build always scrolls into view
 G.throwFlare = (p) => {
   const c = Math.cos(p.face), s = Math.sin(p.face);
   const f = { x: p.x + c * 10, y: p.y + s * 10, vx: c * 320 + p.vx * 0.5, vy: s * 320 + p.vy * 0.5, t: 0, life: p.relics.has('bandolier') ? 30 : 15, r: 3 };

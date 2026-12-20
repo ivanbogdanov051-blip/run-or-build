@@ -74,7 +74,13 @@ button{font:inherit;color:inherit;cursor:pointer;touch-action:none}
 
 #hotbar{position:absolute;left:50%;bottom:calc(14px + var(--safeB));transform:translateX(-50%)}
 #hotbar .slots{display:flex;gap:6px;max-width:calc(100vw - 24px);overflow-x:auto;overscroll-behavior:contain;scrollbar-width:none;
-  pointer-events:auto;touch-action:pan-x;padding:2px;scroll-behavior:smooth}
+  pointer-events:auto;touch-action:none;padding:2px}
+#hotbar .slots .hs{touch-action:none}
+.hbArrow{position:absolute;top:2px;bottom:2px;width:34px;padding:0;border:0;pointer-events:auto;z-index:2;
+  font-size:30px;line-height:1;color:#f0d9b0;text-shadow:0 1px 4px #000;display:grid;place-items:center}
+.hbArrow.l{left:0;border-radius:7px 0 0 7px;background:linear-gradient(90deg,rgba(0,0,0,.95) 35%,rgba(0,0,0,0))}
+.hbArrow.r{right:0;border-radius:0 7px 7px 0;background:linear-gradient(270deg,rgba(0,0,0,.95) 35%,rgba(0,0,0,0))}
+.hbArrow:active{color:var(--amber)}
 #hotbar .slots::-webkit-scrollbar{display:none}
 .hs{flex:none}
 .hs{pointer-events:auto;position:relative;width:58px;height:66px;border-radius:7px;border:1px solid var(--line);background:rgba(0,0,0,.62);padding:3px 0 0;display:flex;flex-direction:column;align-items:center}

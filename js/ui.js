@@ -16,17 +16,15 @@ const UI = {
     this.mapCtx = this.els.map.getContext('2d');
 
     // hotbar
-    // a row that scrolls sideways when it doesn't fit; a tap (not a swipe) picks
+    // a row that scrolls sideways when it doesn't fit: drag or flick it, or use the arrows; a tap picks
     const keyName = (i) => (i < 9 ? String(i + 1) : ['0', '-', '='][i - 9] || '');
     this.els.hotbar.innerHTML = '<div class="name"></div><div class="slots">' + BUILDS.map((b, i) =>
-      `<button class="hs" data-i="${i}" aria-label="${b.name}"><span class="k">${keyName(i)}</span><img src="${Tex.iconURL[b.id]}" alt=""><span class="c"></span></button>`).join('') + '</div>';
+      `<button class="hs" data-i="${i}" aria-label="${b.name}"><span class="k">${keyName(i)}</span><img src="${Tex.iconURL[b.id]}" alt=""><span class="c"></span></button>`).join('') + '</div>' +
+      '<button class="hbArrow l hidden" aria-label="Scroll builds left">&#8249;</button><button class="hbArrow r hidden" aria-label="Scroll builds right">&#8250;</button>';
     this.slotRow = this.els.hotbar.querySelector('.slots');
     this.slots = [...this.els.hotbar.querySelectorAll('.hs')];
-    this.slots.forEach((s) => {
-      // with a mouse, don't let the button take focus (Space builds, and must not press it again)
-      s.addEventListener('pointerdown', (e) => { e.stopPropagation(); if (e.pointerType === 'mouse') e.preventDefault(); });
-      s.addEventListener('click', (e) => { e.preventDefault(); s.blur(); G.select(+s.dataset.i); });
-    });
+    this.lastSel = -1;
+    this.initHotbarScroll();
     // tap your hammer or pickaxe to switch to another one you own
     this.els.gear.addEventListener('pointerdown', (e) => {
       const el = e.target.closest('[data-tool]');
@@ -46,6 +44,65 @@ const UI = {
     $('btnMap').addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); this.toggleMap(); });
     $('btnPause').addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); G.pause(true); });
     setTimeout(() => this.els.keyHint.style.opacity = '0', 25000);
+  },
+  // The row scrolls itself rather than relying on the browser, because the game turns off
+  // touch panning everywhere so swipes steer the player instead of moving the page.
+  initHotbarScroll() {
+    const row = this.slotRow, arrows = this.els.hotbar.querySelectorAll('.hbArrow');
+    let drag = null, fling = 0, flingRaf = 0;
+    const stopFling = () => { if (flingRaf) cancelAnimationFrame(flingRaf); flingRaf = 0; };
+    const glide = () => {
+      fling *= 0.92;
+      if (Math.abs(fling) < 0.3) { flingRaf = 0; return; }
+      row.scrollLeft -= fling;
+      flingRaf = requestAnimationFrame(glide);
+    };
+    const pick = (x, y) => { const el = document.elementFromPoint(x, y); const s = el && el.closest('.hs'); if (s) G.select(+s.dataset.i); };
+    row.addEventListener('pointerdown', (e) => {
+      e.stopPropagation();
+      // with a mouse, don't let a button take focus (Space builds, and must not press it again)
+      if (e.pointerType === 'mouse') { e.preventDefault(); if (e.button !== 0) return; }
+      stopFling();
+      drag = { id: e.pointerId, x0: e.clientX, sl: row.scrollLeft, moved: false, lx: e.clientX, t: performance.now(), v: 0 };
+      try { row.setPointerCapture(e.pointerId); } catch (_) {}
+    });
+    row.addEventListener('pointermove', (e) => {
+      if (!drag || e.pointerId !== drag.id) return;
+      const dx = e.clientX - drag.x0;
+      if (!drag.moved && Math.abs(dx) > 8) drag.moved = true;
+      if (!drag.moved) return;
+      row.scrollLeft = drag.sl - dx;
+      const now = performance.now(), dt = Math.max(1, now - drag.t);
+      drag.v = drag.v * 0.6 + ((e.clientX - drag.lx) / dt) * 16 * 0.4; // pixels per frame
+      drag.lx = e.clientX; drag.t = now;
+    });
+    const up = (e) => {
+      if (!drag || e.pointerId !== drag.id) return;
+      const d = drag; drag = null;
+      if (!d.moved) pick(e.clientX, e.clientY);
+      else if (performance.now() - d.t < 80 && Math.abs(d.v) > 1) { fling = d.v; flingRaf = requestAnimationFrame(glide); }
+    };
+    row.addEventListener('pointerup', up);
+    row.addEventListener('pointercancel', (e) => { if (drag && e.pointerId === drag.id) drag = null; });
+    row.addEventListener('lostpointercapture', (e) => { if (drag && e.pointerId === drag.id && !drag.moved) drag = null; });
+    // the mouse wheel over the row scrolls it sideways
+    row.addEventListener('wheel', (e) => { e.preventDefault(); stopFling(); row.scrollLeft += e.deltaY + e.deltaX; }, { passive: false });
+    arrows.forEach((a) => {
+      a.addEventListener('pointerdown', (e) => {
+        e.preventDefault(); e.stopPropagation(); stopFling();
+        const dir = a.classList.contains('l') ? -1 : 1;
+        row.scrollTo({ left: row.scrollLeft + dir * row.clientWidth * 0.7, behavior: 'smooth' });
+      });
+    });
+    // arrows show only where more builds are hidden
+    const showArrows = () => {
+      const max = row.scrollWidth - row.clientWidth;
+      arrows[0].classList.toggle('hidden', row.scrollLeft <= 2);
+      arrows[1].classList.toggle('hidden', row.scrollLeft >= max - 2);
+    };
+    this.showArrows = showArrows;
+    row.addEventListener('scroll', showArrows, { passive: true });
+    addEventListener('resize', showArrows);
   },
   toggleMap() { this.showMap = !this.showMap; this.els.map.classList.toggle('hidden', !this.showMap); },
 
@@ -111,13 +168,15 @@ const UI = {
     });
     const b = BUILDS[p.sel];
     this.nameEl.textContent = `${b.name} · ${Object.entries(b.cost).map(([k, v]) => `${v} ${ITEMS[k].name.toLowerCase()}`).join(' + ')}`;
-    // keep the chosen slot in view when the row scrolls
+    // when you pick another build (keys, wheel), bring it into view; otherwise leave the row where you scrolled it
     const selEl = this.slots[p.sel], row = this.slotRow;
-    if (selEl && row.scrollWidth > row.clientWidth + 2) {
+    if (selEl && p.sel !== this.lastSel && row.scrollWidth > row.clientWidth + 2) {
       const l = selEl.offsetLeft - row.offsetLeft, r = l + selEl.offsetWidth;
-      if (l < row.scrollLeft) row.scrollLeft = l - 6;
-      else if (r > row.scrollLeft + row.clientWidth) row.scrollLeft = r - row.clientWidth + 6;
+      if (l < row.scrollLeft + 30) row.scrollTo({ left: l - 36, behavior: 'smooth' });
+      else if (r > row.scrollLeft + row.clientWidth - 30) row.scrollTo({ left: r - row.clientWidth + 36, behavior: 'smooth' });
     }
+    this.lastSel = p.sel;
+    this.showArrows();
     let any = false;
     this.cs.forEach((c) => {
       const n = p.count(c.dataset.id);
