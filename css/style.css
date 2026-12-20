@@ -122,15 +122,15 @@ body.touch #hotbar .hs{width:54px;height:58px}
 body.touch #hotbar .hs img{width:30px;height:30px}
 body.touch .hs .c{font-size:10px;gap:1px}
 body.touch .hs .c i img{width:11px;height:11px}
-body.touch #hotbar .slots{max-width:calc(100vw - 470px);gap:5px}
+/* phones: every build visible at once, two rows of six */
+body.touch #hotbar .slots{display:grid;grid-template-columns:repeat(6,54px);gap:5px;max-width:none;overflow:visible}
+body.touch .hbArrow{display:none}
 
 @media (max-width:900px){
   body.touch #hotbar{bottom:calc(14px + var(--safeB));left:calc(50% - 50px)}
-  body.touch #hotbar .slots{max-width:calc(100vw - 370px)}
 }
 @media (orientation:portrait) and (max-width:700px){
   body.touch #hotbar{left:50%;bottom:calc(196px + var(--safeB))}
-  body.touch #hotbar .slots{max-width:calc(100vw - 20px)}
   #consum{left:auto;right:calc(12px + var(--safeR));top:calc(180px + var(--safeT));transform:none;flex-direction:column}
   #toasts{top:calc(200px + var(--safeT));width:84vw}
   #topLeft{width:46vw}

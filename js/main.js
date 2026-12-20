@@ -227,6 +227,18 @@ G.noise = (x, y, radiusTiles) => {
   if (Net.role === 'guest') { Net.sendNoise(x, y, radiusTiles); return; } // the host's monsters hear it
   for (const m of G.monsters) if (dist(x, y, m.x, m.y) < radiusTiles * TILE) m.hear(x, y);
 };
+// phones: tap a spot near you to build the chosen thing there
+G.tapBuild = (pt) => {
+  const p = G.player, z = G.cam.z;
+  if (!p.alive || !pt) return;
+  const wx = G.cam.x + (pt.x * G.dpr - G.W / 2) / z, wy = G.cam.y + (pt.y * G.dpr - G.H / 2) / z;
+  const tx = Math.floor(wx / TILE), ty = Math.floor(wy / TILE), cx = tx * TILE + 16, cy = ty * TILE + 16;
+  G.tapMark = { tx, ty, t: 0.5 };
+  if (dist(cx, cy, p.x, p.y) > 3.3 * TILE) { G.toast('Too far away. Tap a spot closer to you.', 'warn'); Sound.deny(); G.tapMark.bad = true; return; }
+  if (p.buildCd > 0) return;
+  p.tryBuild({ tx, ty, cx, cy }, true);
+  if (G.world.solid(tx, ty) || G.objectAt(tx, ty)) G.tapMark.ok = true;
+};
 G.select = (i) => { if (!G.player) return; G.player.sel = (i + BUILDS.length) % BUILDS.length; UI.lastSel = -1; UI.dirty = true; }; // the chosen build always scrolls into view
 G.throwFlare = (p) => {
   const c = Math.cos(p.face), s = Math.sin(p.face);
@@ -347,6 +359,13 @@ function computeTarget() {
     cx = p.x + Math.cos(p.face) * 26; cy = p.y + Math.sin(p.face) * 26;
   }
   let tx = Math.floor(cx / TILE), ty = Math.floor(cy / TILE);
+  // without a mouse, aim at the first tile ahead that you are not standing on (so BUILD doesn't say "step back")
+  if (!mouse) for (const d of [36, 46]) {
+    const onMe = (tx === Math.floor(p.x / TILE) && ty === Math.floor(p.y / TILE)) || (!G.world.solid(tx, ty) && G.world.circleHitsTile(p.x, p.y, p.r + 1, tx, ty));
+    if (!onMe) break;
+    cx = p.x + Math.cos(p.face) * d; cy = p.y + Math.sin(p.face) * d;
+    tx = Math.floor(cx / TILE); ty = Math.floor(cy / TILE);
+  }
   if (tx === Math.floor(p.x / TILE) && ty === Math.floor(p.y / TILE)) {
     cx = p.x + Math.cos(p.face) * 36; cy = p.y + Math.sin(p.face) * 36;
     tx = Math.floor(cx / TILE); ty = Math.floor(cy / TILE);
@@ -361,6 +380,7 @@ function handleActions() {
     if (a === 'map') { UI.toggleMap(); continue; }
     if (G.state !== 'play') continue;
     const p = G.player;
+    if (a === 'tap') { G.tapBuild(Input.tapAt); continue; }
     if (a === 'prev') G.select(p.sel - 1);
     else if (a === 'next') G.select(p.sel + 1);
     else if (a.startsWith('sel')) G.select(+a.slice(3));
@@ -858,6 +878,12 @@ function drawEmissive(view) {
 
 function drawTarget() {
   if (G.state !== 'play' || !G.target || !G.player.alive) return;
+  const tm = G.tapMark;
+  if (tm && tm.t > 0) {
+    tm.t -= 1 / 60;
+    ctx.strokeStyle = tm.bad ? `rgba(255,110,90,${tm.t * 1.6})` : `rgba(255,225,160,${tm.t * 1.8})`;
+    ctx.lineWidth = 2; ctx.strokeRect(tm.tx * TILE + 1, tm.ty * TILE + 1, TILE - 2, TILE - 2);
+  }
   const { tx, ty } = G.target, w = G.world, p = G.player;
   const t = w.get(tx, ty), d = TD[t], b = BUILDS[p.sel];
   const px = tx * TILE, py = ty * TILE;

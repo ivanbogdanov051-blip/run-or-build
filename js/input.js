@@ -41,6 +41,8 @@ const Input = {
       }
       this.setTouch(true);
       e.preventDefault();
+      // a quick tap anywhere builds on the spot you tapped (a drag on the left is the joystick)
+      this.tap = { id: e.pointerId, x: e.clientX, y: e.clientY, t: performance.now() };
       // left side = joystick
       if (e.clientX < innerWidth * 0.55 && e.pointerId !== this.joy.id) {
         this.joy.id = e.pointerId;
@@ -80,6 +82,11 @@ const Input = {
         return;
       }
       if (e.pointerId === this.joy.id) this.releaseJoy();
+      const tp = this.tap;
+      if (tp && tp.id === e.pointerId) {
+        this.tap = null;
+        if (Math.hypot(e.clientX - tp.x, e.clientY - tp.y) < 12 && performance.now() - tp.t < 300) { this.tapAt = { x: tp.x, y: tp.y }; this.actions.push('tap'); }
+      }
       for (const k in this.btnPtr) if (this.btnPtr[k] === e.pointerId) this.releaseBtn(k);
     };
     // a finger lifted anywhere on the page lets go, not only over the game itself
