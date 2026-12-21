@@ -172,6 +172,7 @@ async function pressOnce(s, selector) {
   await loc.waitFor({ state: 'visible' });
   await loc.scrollIntoViewIfNeeded(); // a panel taller than the screen scrolls, as a player would scroll it
   const r = await loc.boundingBox();
+  if (!r) throw new Error('detached: ' + selector); // replaced while being measured: pressed again
   if (!(r && r.x >= 0 && r.y >= 0 && r.x + r.width <= s.viewport.width + 1 && r.y + r.height <= s.viewport.height + 1)) throw new Error(`${s.label}: ${selector} is not fully on the screen`);
   if (s.touch) await s.page.touchscreen.tap(r.x + r.width / 2, r.y + r.height / 2);
   else await s.page.mouse.click(r.x + r.width / 2, r.y + r.height / 2);
@@ -288,7 +289,8 @@ async function parityRun(browser, touch, mode, first) {
       await both(pair, (s) => waitState(s, ['play']));
     }
     // the result: the water bar is emptied (in Reverse, the hunt clock runs out), so the game's own rules end the run (the only shortcut)
-    await both(pair, (s) => s.page.evaluate(() => { const p = G.player; p.thirst = 0; p.hp = Math.min(p.hp, 3); if (p.hunter) G.time = HUNT.limit; }));
+    // (the monsters are held still meanwhile, so it is thirst in both and not a bite in one of them)
+    await both(pair, (s) => s.page.evaluate(() => { const p = G.player; for (const m of G.monsters) m.stun(60); p.thirst = 0; p.hp = Math.min(p.hp, 3); if (p.hunter) G.time = HUNT.limit; }));
     await both(pair, (s) => waitFor(s, () => !document.getElementById('over').classList.contains('hidden') && getComputedStyle(document.getElementById('btnAgain')).opacity === '1', 'the result screen', 20000));
     const titles = await both(pair, (s) => s.page.textContent('#overTitle'));
     titles[0] === titles[1] ? ok(`${vp} ${mode}: the same result`, titles[0]) : bad(`${vp} ${mode}: result`, titles.join(' vs '));
