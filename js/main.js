@@ -28,9 +28,9 @@ G.setMode = (id) => {
 
 // ---------- setup ----------
 function resize() {
-  G.dpr = Math.min(window.devicePixelRatio || 1, Input.isTouch ? 1.6 : 2);
-  G.W = canvas.width = Math.floor(innerWidth * G.dpr);
-  G.H = canvas.height = Math.floor(innerHeight * G.dpr);
+  G.dpr = G.demo ? 1 : Math.min(window.devicePixelRatio || 1, Input.isTouch ? 1.6 : 2);
+  G.W = canvas.width = G.demo ? 1280 : Math.floor(innerWidth * G.dpr);
+  G.H = canvas.height = G.demo ? 720 : Math.floor(innerHeight * G.dpr);
   let z = Math.min(G.W, G.H) / (TILE * 11);
   z = Math.max(z, G.W / (TILE * 26));
   G.baseZ = z;
@@ -1755,6 +1755,7 @@ function drawBubbles() {
 let last = performance.now();
 G.menuT = 0;
 function frame(now) {
+  if (G.demo) { last = now; requestAnimationFrame(frame); return; } // recording the demo: it steps the game itself
   const dt = Math.min(0.05, (now - last) / 1000);
   last = now;
   handleActions();
@@ -1840,7 +1841,7 @@ async function setupApp() {
   try { desktop = await window.claude.use('desktop'); } catch (_) {}
   if (!desktop) return;
   if (desktop.app) { // running inside the installed app
-    desktop.app.dock.setIcon(iconPNG(256)).catch(() => {});
+    /*arena-strip*/desktop.app.dock.setIcon(iconPNG(256)).catch(() => {});/*/arena-strip*/
     return;
   }
   const btn = document.getElementById('btnApp');
@@ -1881,4 +1882,23 @@ globalThis.IUArenaTest = {
     await G.booted;
     return Save.summary();
   },
+  // games together in IU Arena's room: open "Play together", which joins the room
+  async join() {
+    await G.booted;
+    if (!Net.arena()) return false;
+    if (Net.room) return true;
+    if (!document.getElementById('warn').classList.contains('hidden')) document.getElementById('btnWarn').click();
+    MP.show();
+    return !!(await (MP.entering || Promise.resolve(!!Net.room)));
+  },
+  // one real action: the host starts the game for everyone in the lobby; otherwise a chat line
+  send() {
+    if (!Net.room) return 'not in a room';
+    if (Net.phase === 'lobby' && Net.role === 'host' && Net.friends.size) { MP.start(); return 'start'; }
+    if (Net.phase === 'play') { G.chatSend(0); return 'chat'; }
+    Net.say(0);
+    return 'chat';
+  },
+  // how many of the others' actions this game has taken in
+  received() { return Net.got; },
 };

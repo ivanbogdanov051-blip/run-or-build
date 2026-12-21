@@ -51,12 +51,18 @@ function staticChecks() {
     [/https?:\/\//, 'web address'], [/\bfetch\s*\(/, 'fetch'], [/WebSocket/, 'WebSocket'], [/\beval\s*\(/, 'eval'],
     [/new\s+Function\b/, 'new Function'], [/\bimport\s*\(|^\s*import\s|^\s*export\s/m, 'module import/export'],
     [/new\s+(Shared)?Worker\b|serviceWorker/, 'background worker'], [/XMLHttpRequest|sendBeacon|EventSource/, 'network request'],
-    [/<iframe|<form|<input|<textarea|<a\s/i, 'iframe, form, input or link element'],
+    [/<iframe|<form|<textarea|<a\s/i, 'iframe, form or link element'],
     [/location\.(href|assign|replace)\s*[=(]|window\.open\s*\(/, 'navigation'],
     [/setTimeout\(\s*['"`]|setInterval\(\s*['"`]/, 'code in a string'], [/\basync\s+src|<script[^>]+(async|type="module")/, 'async or module script'],
     [/rel="(icon|manifest|preconnect|apple-touch-icon)"|link\.rel\s*=\s*'icon'/, 'icon, manifest or preconnect'],
     [/claude-share/, 'Claude share element'],
+    // IU's finding: picture addresses made at run time (src="${...}", .src =); the game paints its icons into canvases instead
+    [/src="\$\{|\.src\s*=|toDataURL|createObjectURL/, 'picture address made at run time'],
+    [/url\(\s*['"]?(?!#)[a-z]+:/i, 'url() to another place'],
   ];
+  // the only text field is the game code for Play together: 5 letters and digits, nothing typed reaches anyone else
+  const inputs = [...html.matchAll(/<input[^>]*>/g)].map((m) => m[0]);
+  inputs.every((i) => /maxlength="5"/.test(i) && /id="mpCode"/.test(i)) ? ok('text fields', inputs.length + ' (the 5-character game code)') : bad('text fields', inputs.join(' '));
   for (const [re, what] of banned) {
     const where = [['index.html', html], ['style.css', css], ['game.js', js]].filter(([, s]) => re.test(s)).map(([f]) => f);
     where.length ? bad('no ' + what, where.join(', ')) : ok('no ' + what);
@@ -84,7 +90,7 @@ async function checkLaunch(browser, html, touch) {
     page.on('pageerror', e => issues.push(e.name))
     page.on('dialog', d => { issues.push('dialog'); d.dismiss().catch(()=>{}) })
     await ctx.route('**/*', route => { issues.push('external'); return route.abort() })
-    await page.setContent('<meta name="viewport" content="width=device-width, initial-scale=1"><body style="margin:0"><iframe sandbox="allow-scripts" style="border:0;width:100vw;height:100vh"></iframe>')
+    await page.setContent('<meta name="viewport" content="width=device-width, initial-scale=1"><body style="margin:0"><iframe sandbox="allow-scripts allow-pointer-lock" style="border:0;width:100vw;height:100vh"></iframe>')
     const [f] = await Promise.all([
       page.waitForEvent('framenavigated', {predicate: frame => frame.url()==='about:srcdoc'}),
       page.locator('iframe').evaluate((f, code) => { f.srcdoc = code }, html)
@@ -139,7 +145,7 @@ async function open(browser, html, touch, fakeStore) {
   page.on('pageerror', (e) => errors.push('page error: ' + e.message));
   page.on('console', (m) => { if (m.type() === 'error') errors.push('console: ' + m.text()); });
   page.on('dialog', (d) => { errors.push('dialog'); d.dismiss().catch(() => {}); });
-  await page.setContent('<meta name="viewport" content="width=device-width, initial-scale=1"><body style="margin:0"><iframe sandbox="allow-scripts" style="border:0;width:100vw;height:100vh"></iframe>');
+  await page.setContent('<meta name="viewport" content="width=device-width, initial-scale=1"><body style="margin:0"><iframe sandbox="allow-scripts allow-pointer-lock" style="border:0;width:100vw;height:100vh"></iframe>');
   const [f] = await Promise.all([
     page.waitForEvent('framenavigated', { predicate: (fr) => fr.url() === 'about:srcdoc' }),
     page.locator('iframe').evaluate((el, code) => { el.srcdoc = code; }, html),

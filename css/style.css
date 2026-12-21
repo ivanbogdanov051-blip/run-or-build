@@ -36,7 +36,7 @@ button{font:inherit;color:inherit;cursor:pointer;touch-action:none}
 
 #gear{display:flex;gap:5px;flex-wrap:wrap;margin-top:4px}
 #gear .g{width:34px;height:34px;border-radius:5px;background:rgba(0,0,0,.55);border:1px solid var(--line);display:grid;place-items:center}
-#gear .g img{width:28px;height:28px}
+#gear .g .ico{width:28px;height:28px}
 #gear .g.relic{border-color:rgba(224,160,80,.45)}
 #gear .g{position:relative}
 #gear .g.sw{pointer-events:auto;cursor:pointer;border-color:rgba(150,200,240,.45)}
@@ -44,7 +44,7 @@ button{font:inherit;color:inherit;cursor:pointer;touch-action:none}
 #gear .g i{position:absolute;right:1px;bottom:0;font-size:10px;font-style:normal;font-weight:700;color:#bfe0ff;text-shadow:0 1px 2px #000}
 #gear .brk{flex-basis:100%;height:0}
 #gear .mat{display:flex;align-items:center;gap:2px;height:28px;padding:0 7px 0 2px;border-radius:5px;background:rgba(0,0,0,.55);border:1px solid var(--line)}
-#gear .mat img{width:22px;height:22px}
+#gear .mat .ico{width:22px;height:22px}
 #gear .mat b{font-size:12.5px;text-shadow:0 1px 2px #000}
 
 #clock{position:absolute;left:50%;top:calc(10px + var(--safeT));transform:translateX(-50%);
@@ -76,7 +76,7 @@ body.reverse #keyHint,body.reverse #barFood,body.reverse #barWater,body.reverse 
 #consum{position:absolute;left:50%;top:calc(54px + var(--safeT));transform:translateX(-50%);display:flex;gap:6px;margin-top:0}
 #toasts{top:calc(106px + var(--safeT))}
 .cs{pointer-events:auto;position:relative;width:46px;height:46px;border-radius:6px;border:1px solid var(--line);background:rgba(0,0,0,.6);display:grid;place-items:center;padding:0}
-.cs img{width:34px;height:34px;pointer-events:none}
+.cs .ico{width:34px;height:34px;pointer-events:none}
 .cs .n{position:absolute;right:3px;bottom:1px;font-size:12px;font-weight:700;text-shadow:0 1px 2px #000}
 .cs .k{position:absolute;left:4px;top:1px;font-size:10px;color:var(--dim)}
 .cs:active{transform:scale(.94)}
@@ -85,13 +85,13 @@ body.reverse #keyHint,body.reverse #barFood,body.reverse #barWater,body.reverse 
 /* folded: one button with the chosen build; open: every build in a grid above it */
 #hotbar .cur{pointer-events:auto;display:flex;align-items:center;gap:8px;height:52px;padding:4px 12px 4px 6px;border-radius:9px;
   border:1px solid rgba(224,160,80,.6);background:rgba(18,12,8,.8);box-shadow:0 3px 14px rgba(0,0,0,.55);color:inherit}
-#hotbar .cur>img{width:40px;height:40px;pointer-events:none}
-#hotbar .cur.lock>img{opacity:.35;filter:grayscale(1)}
+#hotbar .cur>.ico{width:40px;height:40px;pointer-events:none}
+#hotbar .cur.lock>.ico{opacity:.35;filter:grayscale(1)}
 #hotbar .cur .ct{display:flex;flex-direction:column;align-items:flex-start;gap:4px;pointer-events:none}
 #hotbar .cur b{font-size:13.5px;font-weight:600;color:#ecdcc2;white-space:nowrap}
 #hotbar .cur .c{display:flex;gap:5px;font-size:12px;line-height:1;color:#d8ccb8;white-space:nowrap}
 #hotbar .cur .c i{display:flex;align-items:center;gap:1px;font-style:normal;font-weight:700}
-#hotbar .cur .c i img{width:14px;height:14px}
+#hotbar .cur .c i .ico{width:14px;height:14px}
 #hotbar .cur .c i.no{color:#e0675b}
 #hotbar .cur .c i.ok{color:#a8c4dc;font-weight:600}
 #hotbar .cur .car{font-size:11px;color:var(--amber);transition:transform .2s;pointer-events:none}
@@ -110,16 +110,16 @@ body.reverse #keyHint,body.reverse #barFood,body.reverse #barWater,body.reverse 
 #hotbar .slots::-webkit-scrollbar{display:none}
 .hs{flex:none}
 .hs{pointer-events:auto;position:relative;width:58px;height:66px;border-radius:7px;border:1px solid var(--line);background:rgba(0,0,0,.62);padding:3px 0 0;display:flex;flex-direction:column;align-items:center}
-.hs img{width:36px;height:36px;pointer-events:none}
+.hs .ico{width:36px;height:36px;pointer-events:none}
 .hs .c{display:flex;gap:3px;font-size:11px;line-height:1;color:#d8ccb8;white-space:nowrap;pointer-events:none;font-style:normal}
 .hs .c i{display:flex;align-items:center;font-style:normal;font-weight:700}
-.hs .c i img{width:14px;height:14px}
+.hs .c i .ico{width:14px;height:14px}
 .hs .c i.no{color:#e0675b}
 .hs .k{position:absolute;left:4px;top:1px;font-size:10px;color:var(--dim)}
-.hs.done img{opacity:.4}
+.hs.done .ico{opacity:.4}
 .hs .c i.ok{color:#a8c4dc;font-weight:600}
 .hs.sel{border-color:var(--amber);box-shadow:0 0 0 1px var(--amber),0 0 14px rgba(224,160,80,.35);background:rgba(40,26,10,.72)}
-.hs.lock img{opacity:.3;filter:grayscale(1)}
+.hs.lock .ico{opacity:.3;filter:grayscale(1)}
 /* a padlock drawn with CSS: the body, and its shackle as a top border */
 .hs.lock::after{content:"";position:absolute;left:50%;top:19px;width:16px;height:11px;margin-left:-8px;border-radius:2px;background:#e0675b;pointer-events:none}
 .hs.lock::before{content:"";position:absolute;left:50%;top:9px;width:10px;height:11px;margin-left:-7.4px;border:2.4px solid #e0675b;border-bottom:0;border-radius:6px 6px 0 0;pointer-events:none;z-index:1}
@@ -148,13 +148,13 @@ body.touch .hs .k,body.touch .cs .k{display:none}
 #tSprint{right:8px;bottom:94px}
 body.touch #hotbar{bottom:calc(14px + var(--safeB))}
 body.touch #hotbar .hs{height:58px}
-body.touch #hotbar .hs>img{width:30px;height:30px}
+body.touch #hotbar .hs>.ico{width:30px;height:30px}
 body.touch .hs .c{font-size:10px;gap:1px}
-body.touch .hs .c i img{width:11px;height:11px}
+body.touch .hs .c i .ico{width:11px;height:11px}
 /* phones: the open builds fit in two rows; the slots shrink a little on narrow phones */
 body.touch #hotbar .slots{grid-template-columns:repeat(7,minmax(0,50px));gap:4px;width:min(374px,calc(100vw - 30px));max-width:none;overflow:visible}
 body.touch #hotbar .cur{height:48px}
-body.touch #hotbar .cur>img{width:34px;height:34px}
+body.touch #hotbar .cur>.ico{width:34px;height:34px}
 body.touch #hotbar .hs{width:auto}
 body.touch .hbArrow{display:none}
 
@@ -171,7 +171,7 @@ body.touch .hbArrow{display:none}
 }
 @media (max-height:500px){
   #minimap{width:90px;height:90px}
-  .cs{width:40px;height:40px}.cs img{width:30px;height:30px}
+  .cs{width:40px;height:40px}.cs .ico{width:30px;height:30px}
   #topLeft .bar{margin-bottom:4px}
   #toasts{top:calc(80px + var(--safeT))}
 }
@@ -248,16 +248,16 @@ body.playing canvas#game{cursor:crosshair}
 .shopPanel h2{color:#ffc060;margin-bottom:4px}
 .shopPanel .say{font:italic 16px Georgia,serif;color:#d8c09a;margin:0 0 8px}
 .shopPanel .purse{display:flex;align-items:center;justify-content:center;gap:5px;margin:0 0 8px;font-size:15px}
-.shopPanel .purse img{width:20px;height:20px}
+.shopPanel .purse .ico{width:20px;height:20px}
 .shopH{margin:12px 0 6px;font:600 13px/1.2 inherit;letter-spacing:.06em;text-transform:uppercase;color:var(--amber);text-align:left}
 .shopList{display:flex;flex-direction:column;gap:6px}
 .panel .srow{display:flex;align-items:center;gap:10px;width:100%;min-width:0;min-height:48px;margin:0;padding:6px 10px;text-align:left;font-size:14px;
   background:rgba(30,20,12,.8);border:1px solid rgba(224,160,80,.35)}
-.srow>img{width:30px;height:30px;flex:none}
+.srow>.ico{width:30px;height:30px;flex:none}
 .srow .sn{flex:1;display:flex;flex-direction:column;gap:1px}
 .srow .sn i{font-style:normal;font-size:12px;color:#a8998a}
 .srow .sp{display:flex;align-items:center;gap:2px;font-weight:700;color:#ffd890;white-space:nowrap}
-.srow .sp img{width:18px;height:18px}
+.srow .sp .ico{width:18px;height:18px}
 .panel .srow.no{opacity:.55}
 .shopPanel .dim{font-size:13px;color:#c98a60;margin:12px 0 4px}
 

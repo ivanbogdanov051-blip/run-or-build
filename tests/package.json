@@ -3,7 +3,8 @@
   "private": true,
   "description": "Checks of the IU Arena build (arena/). Run from the project root: npm --prefix tests install, then npm --prefix tests test",
   "scripts": {
-    "test": "node ../tools/build-arena.js && node arena.test.js"
+    "test": "node ../tools/build-arena.js && node arena.test.js && node parity.test.js && node demo.test.js",
+    "quick": "node ../tools/build-arena.js && node arena.test.js && node parity.test.js --quick && node demo.test.js"
   },
   "devDependencies": {
     "playwright-core": "1.66.1"

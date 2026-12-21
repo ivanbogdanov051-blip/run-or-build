@@ -58,6 +58,7 @@
     <p id="modeDesc" aria-live="polite"></p>
     <button id="btnStart" class="primary">Enter the caves</button>
     <button id="btnTut">How to play</button>
+    <button id="btnFriend" class="hidden">Play together</button>
     <div class="help">
       <div><h3>On PC</h3>
         <p><b>WASD / arrows</b> move · <b>Shift</b> run<br>
@@ -99,13 +100,40 @@
     <h2>The cave man</h2>
     <p id="shopSay" class="say"></p>
     <p id="shopNext" class="dim" aria-live="off"></p>
-    <p class="purse">You have <img id="shopGoldIc" alt=""> <b id="shopGold">0</b> gold</p>
+    <p class="purse">You have <canvas id="shopGoldIc" class="ico" width="64" height="64" data-ic="gold" role="img" aria-label="gold"></canvas> <b id="shopGold">0</b> gold</p>
     <h3 class="shopH">Lost things for sale</h3>
     <div class="shopList" id="shopList"></div>
     <h3 class="shopH">He buys</h3>
     <div class="shopList" id="shopSell"></div>
     <p class="dim">Your hunger and thirst keep dropping fast while you trade.</p>
     <button id="shopClose">Leave</button>
+  </div>
+</div>
+
+<div id="mp" class="overlay hidden">
+  <div class="panel small">
+    <h2>Play together</h2>
+    <div class="mpName"><span>You are <b id="mpMe">Player</b></span><button id="mpReroll">New name</button></div>
+    <div id="mpChoose">
+      <p>One of you creates a game and sends the code. The others type it in (up to 6 players). You don't need the same Wi-Fi, just the internet.</p>
+      <button id="mpHost" class="primary">Create a game</button>
+      <div class="or">or join one</div>
+      <div class="joinRow">
+        <input id="mpCode" maxlength="5" placeholder="CODE" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-label="Game code">
+        <button id="mpJoin">Join</button>
+      </div>
+    </div>
+    <div id="mpLobby" class="hidden">
+      <p id="mpCodeLabel" class="label">Your game code</p>
+      <div id="mpCodeShow" class="code">-----</div>
+      <button id="mpCopy" class="hidden">Copy code</button>
+      <div id="mpPlayers"></div>
+      <div id="mpSet"></div>
+      <p id="mpStatus" aria-live="polite"></p>
+      <button id="mpStart" class="primary hidden" disabled>Start</button>
+    </div>
+    <p id="mpErr" class="err" aria-live="polite"></p>
+    <button id="mpBack">Back</button>
   </div>
 </div>
 

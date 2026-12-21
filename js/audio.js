@@ -296,3 +296,6 @@ const Sound = (() => {
     whisper(vol, pan) { noise({ dur: 1.4, type: 'bandpass', freq: rr(2500, 4200), Q: 6, vol, pan, attack: 0.5, wet: 0.9 }); },
   };
 })();
+// Recording the IU Arena demo (js/demo.js): the frames carry no sound, and sounds here are rationed by
+// the clock, so while recording they do nothing (they would use up random numbers at uneven times).
+if (globalThis.IUArenaRecording === true) for (const k of Object.keys(Sound)) if (typeof Sound[k] === 'function') Sound[k] = () => {};

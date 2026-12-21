@@ -2,7 +2,7 @@
 // ---------- procedural textures, decals and item icons (no image files) ----------
 const TEX = 64;          // texture pixels per tile
 const VARIANTS = 4;
-const Tex = { tiles: {}, ov: {}, edge: { N: [], S: [], E: [], W: [] }, cracks: [], decal: {}, icon: {}, iconURL: {} };
+const Tex = { tiles: {}, ov: {}, edge: { N: [], S: [], E: [], W: [] }, cracks: [], decal: {}, icon: {} };
 
 // Big seamless embossed rock surface covering BIG x BIG tiles; tiles sample the part under them,
 // so the pattern only repeats every BIG tiles and no grid shows.
@@ -528,7 +528,6 @@ function buildIcons() {
     g.lineJoin = 'round'; g.lineCap = 'round';
     fn(g);
     Tex.icon[id] = c;
-    Tex.iconURL[id] = c.toDataURL();
   };
   const shadow = (g) => { g.shadowColor = 'rgba(0,0,0,0.7)'; g.shadowBlur = 4; g.shadowOffsetY = 2; };
   const noShadow = (g) => { g.shadowColor = 'transparent'; g.shadowBlur = 0; g.shadowOffsetY = 0; };
@@ -1136,3 +1135,16 @@ function buildIcons() {
     g.fillStyle = '#6a3a20'; g.beginPath(); g.arc(32, 34, 5, 0, TAU); g.fill();
   });
 }
+
+// An item picture for the HTML panels: a small canvas that the game paints with its own icon drawing,
+// so the panels need no image file and no image address. Tex.paint(root) paints every one inside root.
+Tex.ico = (id, label = '') => `<canvas class="ico" width="64" height="64" data-ic="${id}"${label ? ` role="img" aria-label="${label}"` : ''}></canvas>`;
+Tex.paint = (root) => {
+  for (const c of root.querySelectorAll('canvas.ico[data-ic]')) {
+    if (c.dataset.done === c.dataset.ic) continue;
+    const g = c.getContext('2d'), pic = Tex.icon[c.dataset.ic];
+    g.clearRect(0, 0, c.width, c.height);
+    if (pic) g.drawImage(pic, 0, 0, c.width, c.height);
+    c.dataset.done = c.dataset.ic;
+  }
+};

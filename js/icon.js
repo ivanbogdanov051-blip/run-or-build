@@ -89,7 +89,7 @@ function drawIcon(size = 256, open = 1, glow = 1, out) {
   g.restore();
   return c;
 }
-function iconPNG(size = 256) { return drawIcon(size).toDataURL('image/png'); }
+/*arena-strip*/function iconPNG(size = 256) { return drawIcon(size).toDataURL('image/png'); }/*/arena-strip*/ // the tab and app icon (not in the Arena build)
 
 // ---------- loading screen ----------
 const Loader = {

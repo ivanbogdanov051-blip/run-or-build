@@ -21,6 +21,7 @@ const Save = {
     try { return localStorage.getItem(key); } catch (_) { return this.memory.has(key) ? this.memory.get(key) : null; }
   },
   write(key, value) {
+    if (globalThis.IUArenaRecording === true) return; // recording the demo: nothing is saved
     const iu = this.iu();
     if (iu) return iu.storage.setItem(key, value);
     try { localStorage.setItem(key, value); } catch (_) { this.memory.set(key, value); }

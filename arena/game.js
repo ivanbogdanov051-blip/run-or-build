@@ -90,7 +90,7 @@ function drawIcon(size = 256, open = 1, glow = 1, out) {
   g.restore();
   return c;
 }
-function iconPNG(size = 256) { return drawIcon(size).toDataURL('image/png'); }
+ // the tab and app icon (not in the Arena build)
 
 // ---------- loading screen ----------
 const Loader = {
@@ -135,6 +135,15 @@ Loader.start(4);
 
 // ===== js/util.js =====
 'use strict';
+// Recording the IU Arena demo (see js/demo.js): fixed random numbers, so two recordings match.
+// While recording, the page starts from a fixed seed (the textures come out the same), and the demo
+// draws each frame with demoRandom(), its own sequence that seedRandom(n) starts over, so nothing that
+// runs between frames can shift it. Not used in a normal game.
+let demoRand = 0, bootRand = 20261221;
+function seedRandom(n) { demoRand = n | 0; }
+function mulberry(s) { s = (s + 0x6D2B79F5) | 0; let t = Math.imul(s ^ (s >>> 15), 1 | s); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return [s, ((t ^ (t >>> 14)) >>> 0) / 4294967296]; }
+function demoRandom() { const [s, r] = mulberry(demoRand); demoRand = s; return r; }
+if (globalThis.IUArenaRecording === true) Math.random = () => { const [s, r] = mulberry(bootRand); bootRand = s; return r; };
 // ---------- small math helpers shared by every file ----------
 const TAU = Math.PI * 2;
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
@@ -252,6 +261,7 @@ const Save = {
     try { return localStorage.getItem(key); } catch (_) { return this.memory.has(key) ? this.memory.get(key) : null; }
   },
   write(key, value) {
+    if (globalThis.IUArenaRecording === true) return; // recording the demo: nothing is saved
     const iu = this.iu();
     if (iu) return iu.storage.setItem(key, value);
     try { localStorage.setItem(key, value); } catch (_) { this.memory.set(key, value); }
@@ -919,13 +929,16 @@ const Sound = (() => {
     whisper(vol, pan) { noise({ dur: 1.4, type: 'bandpass', freq: rr(2500, 4200), Q: 6, vol, pan, attack: 0.5, wet: 0.9 }); },
   };
 })();
+// Recording the IU Arena demo (js/demo.js): the frames carry no sound, and sounds here are rationed by
+// the clock, so while recording they do nothing (they would use up random numbers at uneven times).
+if (globalThis.IUArenaRecording === true) for (const k of Object.keys(Sound)) if (typeof Sound[k] === 'function') Sound[k] = () => {};
 
 // ===== js/textures.js =====
 'use strict';
 // ---------- procedural textures, decals and item icons (no image files) ----------
 const TEX = 64;          // texture pixels per tile
 const VARIANTS = 4;
-const Tex = { tiles: {}, ov: {}, edge: { N: [], S: [], E: [], W: [] }, cracks: [], decal: {}, icon: {}, iconURL: {} };
+const Tex = { tiles: {}, ov: {}, edge: { N: [], S: [], E: [], W: [] }, cracks: [], decal: {}, icon: {} };
 
 // Big seamless embossed rock surface covering BIG x BIG tiles; tiles sample the part under them,
 // so the pattern only repeats every BIG tiles and no grid shows.
@@ -1451,7 +1464,6 @@ function buildIcons() {
     g.lineJoin = 'round'; g.lineCap = 'round';
     fn(g);
     Tex.icon[id] = c;
-    Tex.iconURL[id] = c.toDataURL();
   };
   const shadow = (g) => { g.shadowColor = 'rgba(0,0,0,0.7)'; g.shadowBlur = 4; g.shadowOffsetY = 2; };
   const noShadow = (g) => { g.shadowColor = 'transparent'; g.shadowBlur = 0; g.shadowOffsetY = 0; };
@@ -2059,6 +2071,19 @@ function buildIcons() {
     g.fillStyle = '#6a3a20'; g.beginPath(); g.arc(32, 34, 5, 0, TAU); g.fill();
   });
 }
+
+// An item picture for the HTML panels: a small canvas that the game paints with its own icon drawing,
+// so the panels need no image file and no image address. Tex.paint(root) paints every one inside root.
+Tex.ico = (id, label = '') => `<canvas class="ico" width="64" height="64" data-ic="${id}"${label ? ` role="img" aria-label="${label}"` : ''}></canvas>`;
+Tex.paint = (root) => {
+  for (const c of root.querySelectorAll('canvas.ico[data-ic]')) {
+    if (c.dataset.done === c.dataset.ic) continue;
+    const g = c.getContext('2d'), pic = Tex.icon[c.dataset.ic];
+    g.clearRect(0, 0, c.width, c.height);
+    if (pic) g.drawImage(pic, 0, 0, c.width, c.height);
+    c.dataset.done = c.dataset.ic;
+  }
+};
 
 // ===== js/world.js =====
 'use strict';
@@ -4273,10 +4298,11 @@ const UI = {
 
     // hotbar: folded up it is one small button showing what you build; tap it (or Tab) to open every build
     const keyName = (i) => (i < 9 ? String(i + 1) : ['0', '-', '=', 'B', 'V', 'N', 'J', 'K', 'L', 'U'][i - 9] || '');
-    this.els.hotbar.innerHTML = '<button class="cur" aria-label="Choose what to build" aria-expanded="false"><img alt=""><span class="ct"><b></b><span class="c"></span></span><span class="car">&#9650;</span></button>' +
+    this.els.hotbar.innerHTML = '<button class="cur" aria-label="Choose what to build" aria-expanded="false"><canvas class="ico" width="64" height="64"></canvas><span class="ct"><b></b><span class="c"></span></span><span class="car">&#9650;</span></button>' +
       '<div class="pick hidden"><div class="slots">' + BUILDS.map((b, i) =>
-      `<button class="hs" data-i="${i}" aria-label="${b.name}"><span class="k">${keyName(i)}</span><img src="${Tex.iconURL[b.id]}" alt=""><span class="c"></span></button>`).join('') + '</div>' +
+      `<button class="hs" data-i="${i}" aria-label="${b.name}"><span class="k">${keyName(i)}</span>${Tex.ico(b.id)}<span class="c"></span></button>`).join('') + '</div>' +
       '<button class="hbArrow l hidden" aria-label="Scroll builds left">&#8249;</button><button class="hbArrow r hidden" aria-label="Scroll builds right">&#8250;</button></div>';
+    Tex.paint(this.els.hotbar);
     this.cur = this.els.hotbar.querySelector('.cur');
     this.pickEl = this.els.hotbar.querySelector('.pick');
     this.cur.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); this.toggleBuilds(); });
@@ -4297,7 +4323,8 @@ const UI = {
 
     // consumables
     this.els.consum.innerHTML = USE_ORDER.map((id) =>
-      `<button class="cs hidden" data-id="${id}" aria-label="${ITEMS[id].name}" title="${ITEMS[id].name}"><span class="k">${ITEMS[id].key}</span><img src="${Tex.iconURL[id]}" alt=""><span class="n"></span></button>`).join('');
+      `<button class="cs hidden" data-id="${id}" aria-label="${ITEMS[id].name}" title="${ITEMS[id].name}"><span class="k">${ITEMS[id].key}</span>${Tex.ico(id)}<span class="n"></span></button>`).join('');
+    Tex.paint(this.els.consum);
     this.cs = [...this.els.consum.querySelectorAll('.cs')];
     this.cs.forEach((c) => c.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); if (G.state === 'play') G.player.consume(c.dataset.id); }));
 
@@ -4308,7 +4335,7 @@ const UI = {
     $('shopList').addEventListener('click', (e) => { const b = e.target.closest('[data-buy]'); if (b) G.buy(+b.dataset.buy); });
     $('shopSell').addEventListener('click', (e) => { const b = e.target.closest('[data-sell]'); if (b) G.sell(+b.dataset.sell); });
     $('shopClose').addEventListener('click', () => this.closeShop());
-    $('shopGoldIc').src = Tex.iconURL.gold;
+    Tex.paint($('shop'));
     this.initChat();
     setTimeout(() => this.els.keyHint.style.opacity = '0', 25000);
   },
@@ -4442,14 +4469,15 @@ const UI = {
     const c = G.camp, p = G.player;
     if (!c) return;
     document.getElementById('shopGold').textContent = p.count('gold');
-    const row = (attr, icon, name, sub, price, ok) => `<button class="srow${ok ? '' : ' no'}" ${attr}><img src="${Tex.iconURL[icon]}" alt=""><span class="sn"><b>${name}</b>${sub ? `<i>${sub}</i>` : ''}</span><span class="sp">${price}</span></button>`;
-    const goldTag = (n) => `<img src="${Tex.iconURL.gold}" alt="gold">${n}`;
+    const row = (attr, icon, name, sub, price, ok) => `<button class="srow${ok ? '' : ' no'}" ${attr}>${Tex.ico(icon)}<span class="sn"><b>${name}</b>${sub ? `<i>${sub}</i>` : ''}</span><span class="sp">${price}</span></button>`;
+    const goldTag = (n) => `${Tex.ico('gold', 'gold')}${n}`;
     document.getElementById('shopList').innerHTML = c.stock.length ? c.stock.map((s, k) => {
       const it = ITEMS[s.id], have = s.unique && p.owns(s.id);
       return row(`data-buy="${k}"`, s.id, `${it.name}${s.n > 1 ? ' ×' + s.n : ''}`, s.unique ? (have ? 'you have one' : it.desc) : it.desc || '', goldTag(s.price), !have && p.count('gold') >= s.price);
     }).join('') : '<p class="dim">Nothing left. He will find more soon.</p>';
     document.getElementById('shopSell').innerHTML = (c.buys || []).map(([id, n, g, deal], k) =>
       row(`data-sell="${k}"`, id, `${n} ${ITEMS[id].name.toLowerCase()}`, `you have ${p.count(id)}${deal ? ' · good price' : ''}`, '+' + goldTag(g), p.count(id) >= n)).join('');
+    Tex.paint(document.getElementById('shop'));
     this.shopNext = '';
   },
 
@@ -4563,7 +4591,7 @@ const UI = {
     const costHTML = (b) => {
       if (b.fix) return p.W ? '<i class="ok">fix · reinforce</i>' : '<i class="no">needs a wrench</i>';
       if (b.once && G.bed) return '<i class="ok">pack up</i>';
-      return Object.entries(b.cost).map(([k, v]) => `<i class="${p.count(k) < v ? 'no' : ''}"><img src="${Tex.iconURL[k]}" alt="">${v}</i>`).join('');
+      return Object.entries(b.cost).map(([k, v]) => `<i class="${p.count(k) < v ? 'no' : ''}">${Tex.ico(k)}${v}</i>`).join('');
     };
     this.slots.forEach((s, i) => {
       const b = BUILDS[i];
@@ -4573,13 +4601,15 @@ const UI = {
       const done = b.once && !!G.bed;
       s.classList.toggle('done', done);
       s.querySelector('.c').innerHTML = b.fix ? (p.W ? '<i class="ok">fix</i>' : '') : costHTML(b);
+      Tex.paint(s);
       s.title = b.fix ? (p.W ? `Fix wall: aim at one of your walls to fix it${p.W.rf ? ', or make a whole one stronger' : ''}` : 'Fix wall: find a wrench first') : done ? `${b.name}: you have one (it is on your map). Aim at it and build to pack it up.` : `${b.name}: ${cost}`;
     });
     // the folded bar: the chosen build, its cost, and whether you can make it
     const b = BUILDS[p.sel];
-    this.cur.querySelector('img').src = Tex.iconURL[b.id];
+    this.cur.querySelector('.ico').dataset.ic = b.id;
     this.cur.querySelector('b').textContent = b.name;
     this.cur.querySelector('.c').innerHTML = costHTML(b);
+    Tex.paint(this.cur);
     this.cur.classList.toggle('lock', !!(p.H.tier < b.req || (b.fix && !p.W)));
     this.cur.title = Input.isTouch ? 'Tap to choose what to build' : 'Click or press Tab to choose what to build (Q / E, 1-9, 0, -, =, B, V, N, J, K, L, U, wheel)';
     // when you pick another build (keys, wheel), bring it into view; otherwise leave the row where you scrolled it
@@ -4602,13 +4632,14 @@ const UI = {
     // gear: current hammer, pickaxe, relics, materials
     if (p.hunter) return; // the gear row shows your buffs instead
     const html = [
-      `<div class="g${p.hammers.size > 1 ? ' sw' : ''}" data-tool="hammer" title="${p.H.name}: ${p.H.desc}${p.hammers.size > 1 ? ' (Z or tap to switch)' : ''}"><img src="${Tex.iconURL[p.hammer]}" alt="${p.H.name}">${p.hammers.size > 1 ? `<i>${p.hammers.size}</i>` : ''}</div>`,
-      `<div class="g${p.picks.size > 1 ? ' sw' : ''}" data-tool="pick" title="${p.P.name}: ${p.P.desc}${p.picks.size > 1 ? ' (X or tap to switch)' : ''}"><img src="${Tex.iconURL[p.pick]}" alt="${p.P.name}">${p.picks.size > 1 ? `<i>${p.picks.size}</i>` : ''}</div>`,
-      ...(p.wrench ? [`<div class="g" title="${p.W.name}: ${p.W.desc} (use Fix wall)"><img src="${Tex.iconURL[p.wrench]}" alt="${p.W.name}"></div>`] : []),
-      ...[...p.relics].map((r) => `<div class="g relic" title="${ITEMS[r].name}: ${ITEMS[r].desc}"><img src="${Tex.iconURL[r]}" alt="${ITEMS[r].name}"></div>`),
+      `<div class="g${p.hammers.size > 1 ? ' sw' : ''}" data-tool="hammer" title="${p.H.name}: ${p.H.desc}${p.hammers.size > 1 ? ' (Z or tap to switch)' : ''}">${Tex.ico(p.hammer, p.H.name)}${p.hammers.size > 1 ? `<i>${p.hammers.size}</i>` : ''}</div>`,
+      `<div class="g${p.picks.size > 1 ? ' sw' : ''}" data-tool="pick" title="${p.P.name}: ${p.P.desc}${p.picks.size > 1 ? ' (X or tap to switch)' : ''}">${Tex.ico(p.pick, p.P.name)}${p.picks.size > 1 ? `<i>${p.picks.size}</i>` : ''}</div>`,
+      ...(p.wrench ? [`<div class="g" title="${p.W.name}: ${p.W.desc} (use Fix wall)">${Tex.ico(p.wrench, p.W.name)}</div>`] : []),
+      ...[...p.relics].map((r) => `<div class="g relic" title="${ITEMS[r].name}: ${ITEMS[r].desc}">${Tex.ico(r, ITEMS[r].name)}</div>`),
     ].join('');
     this.els.gear.innerHTML = html + '<div class="brk"></div>' +
-      MATS.filter((k, i) => i < 4 || p.count(k) > 0).map((k) => `<div class="mat" title="${ITEMS[k].name}"><img src="${Tex.iconURL[k]}" alt="${ITEMS[k].name}"><b>${p.count(k)}</b></div>`).join('');
+      MATS.filter((k, i) => i < 4 || p.count(k) > 0).map((k) => `<div class="mat" title="${ITEMS[k].name}">${Tex.ico(k, ITEMS[k].name)}<b>${p.count(k)}</b></div>`).join('');
+    Tex.paint(this.els.gear);
   },
 
   // your bed: a bed picture in a soft ring; far away it sits on the edge with an arrow toward it
@@ -4783,10 +4814,12 @@ const Tut = {
 
 // ===== js/net.js =====
 'use strict';
-// ---------- multiplayer: play together with a code ----------
-// Built on the page's "room" from Claude. Players can be anywhere, they only need to be online:
-// the room connects everyone who has this game open, and a code puts up to MP_MAX of them in
-// their own named room. Each player shares their state as their "presence", about 15 times a
+// ---------- multiplayer: play together ----------
+// Two kinds of room carry the game, and everything above the room is the same for both:
+//  - in IU Arena, Arena's own room (IUArena.join / send / on, see IURoom below): everyone in it
+//    is in one lobby, and the player with the smallest id hosts unless someone already does;
+//  - opened in Claude, the page's "room": a code puts up to MP_MAX players in their own room.
+// Players can be anywhere, they only need to be online. Each player shares their state as their "presence", about 15 times a
 // second: where they are, and everything they changed in the cave. The host's game runs the
 // monsters and the days, and the others' games show them. If the host leaves, the player with
 // the smallest id takes over.
@@ -4796,6 +4829,101 @@ const MONSTER_STATES = ['dormant', 'roam', 'search', 'hunt', 'distracted', 'star
 const CODE_CHARS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 const SUITS = [['#3e4f5a', '#232d33', '#304049'], ['#5a3e4c', '#33232b', '#4a3040'], ['#5a553e', '#333023', '#4a4630'], ['#3e5a48', '#23332a', '#304a3a'], ['#5a4a3e', '#332a23', '#4a3c30'], ['#4a3e5a', '#2a2333', '#3c304a']];
 const SETTING_KEYS = Object.keys(MP_SETTINGS);
+
+// ---------- IU Arena's room ----------
+// Joined once, the first time a player opens "Play together" in Arena.
+function enterRoom(onRoom, onAction, onOffline) {
+  const iu = globalThis.IUArena;
+  if (!iu) return false;
+  iu.on('room', onRoom);
+  iu.on('message', onAction);
+  iu.on('offline', onOffline);
+  try { Promise.resolve(iu.join()).catch(() => onOffline()); } catch (_) { onOffline(); }
+  return true;
+}
+// Gives Arena's room the shape the game uses (presence, onPeers, leave). Each player's presence
+// goes out as one message, at most 10 a second and under 4 KiB. A message is used only when it
+// comes from someone else in the room, has the right kind and shape, and carries a newer number
+// than the last one from that player's page: repeats and late ones are dropped, so nothing is
+// done twice. A player who leaves the room (or the lobby) is gone; coming back starts afresh.
+const IURoom = {
+  entered: false, self: null, ids: [], peers: new Map(), // id -> { key, seq, pres }
+  cb: null, err: null, on: false,
+  key: Math.random().toString(36).slice(2, 10), seq: 0, out: null, lastOut: 0, timer: 0,
+  usable(iu) { return !!iu && typeof iu.join === 'function' && typeof iu.send === 'function' && typeof iu.on === 'function'; },
+  connect(iu) {
+    if (!this.entered) {
+      this.entered = true;
+      enterRoom((r) => this.onRoom(r), (m) => this.onMessage(m), () => this.offline());
+    }
+    return new Promise((res) => {
+      const t0 = performance.now();
+      const check = () => {
+        if (this.self !== null) res(this);
+        else if (performance.now() - t0 > 10000) res(null);
+        else setTimeout(check, 100);
+      };
+      check();
+    });
+  },
+  idOf(p) { const id = p && typeof p === 'object' ? p.id : p; return (typeof id === 'string' || typeof id === 'number') && String(id).length < 100 ? String(id) : null; },
+  onRoom(r) {
+    if (!r || typeof r !== 'object') return;
+    const self = this.idOf(r.self);
+    if (self !== null) this.self = self;
+    this.ids = (Array.isArray(r.players) ? r.players : []).map((p) => this.idOf(p)).filter((id) => id !== null);
+    const left = [];
+    for (const id of [...this.peers.keys()]) if (!this.ids.includes(id)) { this.peers.delete(id); left.push(id); }
+    this.emit(left);
+  },
+  onMessage(m) {
+    if (!m || typeof m !== 'object') return;
+    const from = this.idOf(m.from), d = m.data;
+    if (from === null || from === this.self || !this.ids.includes(from)) return; // only others in this room
+    if (!d || typeof d !== 'object' || typeof d.k !== 'string' || d.k.length > 12) return;
+    if (d.kind === 'bye') { if (this.peers.delete(from)) this.emit([from]); return; }
+    if (d.kind !== 'p' || !Number.isInteger(d.s) || d.s < 1 || !d.o || typeof d.o !== 'object' || d.o.g !== 1) return;
+    let q = this.peers.get(from);
+    if (q && q.key === d.k && d.s <= q.seq) return; // a repeat or an old one
+    try { if (JSON.stringify(d).length > 4096) return; } catch (_) { return; }
+    // the same player on a new page (they reloaded): the old one left, a new one starts its count afresh
+    if (q && q.key !== d.k) { this.peers.delete(from); this.emit([from]); q = null; }
+    if (!q) { q = { key: d.k, seq: 0, pres: null }; this.peers.set(from, q); }
+    q.seq = d.s; q.pres = d.o;
+    this.emit([]);
+  },
+  offline() { if (this.err) this.err(new Error('offline')); },
+  emit(left) {
+    if (!this.cb || !this.on) return;
+    const peers = [{ peer: this.self, sameTab: true, kind: 'viewer', presence: null }];
+    for (const [id, q] of this.peers) if (q.pres) peers.push({ peer: id, sameTab: false, kind: 'viewer', presence: q.pres });
+    this.cb({ peers, left: left.map((id) => ({ peer: id })) });
+  },
+  post(d) { try { Promise.resolve(globalThis.IUArena.send(d)).catch(() => {}); } catch (_) {} },
+  flush() {
+    this.timer = 0;
+    if (!this.on || !this.out) return;
+    this.lastOut = performance.now();
+    this.post({ kind: 'p', k: this.key, s: ++this.seq, o: this.out });
+    this.out = null;
+  },
+  // the game's room calls (Net.open joins 'arena': the whole Arena room is the lobby)
+  join() {
+    this.on = true;
+    const room = {
+      presence: (o) => {
+        this.out = o;
+        const wait = 100 - (performance.now() - this.lastOut);
+        if (wait <= 0) this.flush();
+        else if (!this.timer) this.timer = setTimeout(() => this.flush(), wait);
+        return Promise.resolve();
+      },
+      onPeers: (cb, err) => { this.cb = cb; this.err = err; setTimeout(() => this.emit([]), 0); return () => { if (this.cb === cb) { this.cb = null; this.err = null; } }; },
+      leave: () => { this.on = false; this.out = null; this.post({ kind: 'bye', k: this.key }); return Promise.resolve(); },
+    };
+    return Promise.resolve(room);
+  },
+};
 
 const Net = {
   role: null, // null when playing alone, 'host' or 'guest'
@@ -4808,6 +4936,8 @@ const Net = {
   settings: { items: 'drop', revive: 'team', pvp: 'off' }, // the host's choices (see MP_SETTINGS)
   pl: null, // the host: who is in the game it started
   chat: null, chatSeq: 0, // my last chat line: [number, line]
+  got: 0, // what I took from the others: started games, chat lines and changes (IUArenaTest.received)
+  arena() { return IURoom.usable(globalThis.IUArena); },
   // my name, as two numbers into NAME_A and NAME_B
   nm() { const n = Save.data.name; return Array.isArray(n) ? n : [0, 0]; },
   name() { return nameOf(this.nm()); },
@@ -4823,6 +4953,7 @@ const Net = {
   // ---- connecting ----
   async connect() {
     if (this.api) return this.api;
+    if (this.arena()) { this.api = await IURoom.connect(globalThis.IUArena); return this.api; }
     if (!window.claude || !window.claude.use) return null;
     try { this.api = await window.claude.use('room'); } catch (_) { this.api = null; }
     return this.api;
@@ -4833,13 +4964,26 @@ const Net = {
     if (!api) throw new Error('unavailable');
     await this.leave(true);
     const room = await api.join('rob-' + code.toLowerCase());
-    this.room = room; this.code = code; this.role = role; this.phase = 'lobby';
+    this.room = room; this.code = api === IURoom ? '' : code; this.role = role; this.phase = 'lobby';
     this.friends.clear(); this.edits = []; this.pl = null; this.full = false;
     this.unsub.push(room.onPeers((c) => this.onPeers(c), (e) => this.lost(e)));
     this.send(true);
     return room;
   },
   host() { return this.open(this.newCode(), 'host'); },
+  // Arena: everyone in Arena's room is in the lobby; who hosts is worked out in pickHost()
+  openArena() { return this.open('arena', 'guest'); },
+  // the host is whoever already hosts (the smallest id if two do at once), else the smallest id
+  pickHost() {
+    if (this.api !== IURoom || this.phase !== 'lobby' || !this.me) return;
+    const others = [...this.friends.values()];
+    if (others.some((f) => f.pres && f.pres.r === 'host' && f.pres.ph === 'play')) { this.role = 'guest'; return; } // a game is on: wait for its answer
+    const claim = others.filter((f) => f.pres && f.pres.r === 'host').map((f) => f.peer);
+    if (this.role === 'host') claim.push(this.me);
+    const all = claim.length ? claim : [this.me, ...others.map((f) => f.peer)];
+    const role = all.sort()[0] === this.me ? 'host' : 'guest';
+    if (role !== this.role) { this.role = role; this.send(); }
+  },
   join(code) { return this.open(code, 'guest'); },
   async leave(quiet) {
     for (const u of this.unsub) { try { u(); } catch (_) {} }
@@ -4874,6 +5018,7 @@ const Net = {
     if (!this.room) return;
     const p = G.player, o = { g: 1, r: this.role, ph: this.phase, sd: G.seed, nm: this.nm() };
     if (this.role === 'host') { o.st = this.settings; if (this.pl) o.pl = this.pl; }
+    if (this.chat) o.ch = this.chat;
     if (this.phase === 'play' && p && G.world) {
       // 1 standing, 2 running, 4 digging, 8 just hurt, 32 in bed, 64 climbed out
       const flags = (p.alive ? 1 : 0) | (p.sprinting ? 2 : 0) | (p.swingTool === 'pick' ? 4 : 0) | (p.hurtT > 0 ? 8 : 0) | (G.sleep ? 32 : 0) | (p.escaped ? 64 : 0);
@@ -4881,7 +5026,6 @@ const Net = {
         Math.round(p.swing * 100) / 100, HAMMER_ORDER.indexOf(p.hammer), PICK_ORDER.indexOf(p.pick)];
       // the relics that matter to the others: bone charm (the host's monsters), hearth stone and kin lantern (teammates near you)
       o.rl = (p.relics.has('charm') ? 1 : 0) | (p.relics.has('hearth') ? 2 : 0) | (p.relics.has('kinlamp') ? 4 : 0);
-      if (this.chat) o.ch = this.chat;
       if (this.role === 'host') o.dy = G.day;
       const w = G.world;
       o.e = this.edits.map((e) => (e[1] === 'w' ? [e[0], 'w', e[2], w.t[e[2]], Math.round(w.maxhp[e[2]])] : e));
@@ -4892,7 +5036,7 @@ const Net = {
         o.t = Math.round(G.time);
       }
       // the room takes at most 4 KiB a player: drop the oldest changes if it ever gets that big
-      while (o.e.length && JSON.stringify(o).length > 3800) o.e.shift();
+      while (o.e.length && JSON.stringify(o).length > 3600) o.e.shift();
     }
     this.room.presence(o).catch(() => {});
   },
@@ -4924,12 +5068,14 @@ const Net = {
       if (this.phase === 'play' && f.inGame) G.toast(`${f.name} left the game.`, 'warn');
       if (f.pres && f.pres.r === 'host' && this.role === 'guest') this.hostLeft();
     }
+    this.pickHost();
     MP.refresh();
   },
   // the host is gone: the player with the smallest id takes over the monsters and the days
   hostLeft() {
     const playing = this.phase === 'play';
     const left = [this.me, ...[...this.friends.values()].filter((q) => !playing || q.inGame).map((q) => q.peer)].filter(Boolean).sort();
+    if (this.api === IURoom && !playing) return; // in Arena's lobby pickHost() chooses again
     if (left[0] !== this.me) return; // someone else takes over; their monsters will show up here
     for (const m of G.monsters) {
       m.target.x = m.x; m.target.y = m.y; m.flowT = 0; m.flowVer = -1;
@@ -4959,12 +5105,15 @@ const Net = {
       }
       this.phase = 'play';
       this.edits = [];
+      this.got++;
       newGame(pr.sd);
       startGame(false);
       MP.close();
     }
     const same = this.phase === 'play' && pr.ph === 'play' && pr.sd === G.seed;
     f.inGame = same && !!pr.p;
+    // a line said in the lobby
+    if (!same && this.phase === 'lobby' && Array.isArray(pr.ch) && pr.ch[0] !== f.lastChat) { f.lastChat = pr.ch[0]; if (CHAT_LINES[pr.ch[1] | 0]) { this.got++; UI.chatLine(f.name, CHAT_LINES[pr.ch[1] | 0], false); } }
     if (!same || !pr.p) return;
     // their body
     if (!f.player) {
@@ -4988,7 +5137,7 @@ const Net = {
     for (const [bit, id] of [[1, 'charm'], [2, 'hearth'], [4, 'kinlamp']]) { if (rl & bit) q.relics.add(id); else q.relics.delete(id); }
     q.swing = a[6]; q.hammer = HAMMER_ORDER[a[7]] || 'mallet'; q.pick = PICK_ORDER[a[8]] || 'rustypick';
     // what they said
-    if (Array.isArray(pr.ch) && pr.ch[0] !== f.lastChat) { f.lastChat = pr.ch[0]; G.showChat(q, f.name, pr.ch[1] | 0); }
+    if (Array.isArray(pr.ch) && pr.ch[0] !== f.lastChat) { f.lastChat = pr.ch[0]; this.got++; G.showChat(q, f.name, pr.ch[1] | 0); }
     // the host keeps the days
     if (this.role === 'guest' && pr.r === 'host' && typeof pr.dy === 'number' && pr.dy > G.day && pr.dy < 1000 && !(G.sleep && !G.sleep.wait)) G.newDay(pr.dy); // (asleep, the morning brings it)
     // what they changed
@@ -4997,6 +5146,7 @@ const Net = {
       if (!(e[0] > f.lastSeq)) continue;
       f.lastSeq = e[0];
       this.applying = true;
+      this.got++;
       try { this.apply(e, f); } catch (_) {}
       this.applying = false;
     }
@@ -5135,9 +5285,18 @@ const MP = {
     const $ = this.$;
     $('menu').classList.add('hidden');
     $('mp').classList.remove('hidden');
-    this.view(Net.room ? 'lobby' : 'choose');
     this.err('');
+    if (!Net.room && Net.arena()) { this.view('lobby'); this.enterArena(); return; } // in Arena: straight into Arena's room
+    this.view(Net.room ? 'lobby' : 'choose');
     Net.connect(); // start connecting while they read
+  },
+  async enterArena() {
+    if (this.entering) return this.entering;
+    this.$('mpStatus').textContent = 'Joining the Arena room...';
+    this.entering = Net.openArena().then(() => { this.refresh(); return true; }, () => { this.err("Couldn't reach the Arena room. Try again in a moment."); return false; });
+    const ok = await this.entering;
+    this.entering = null;
+    return ok;
   },
   close() { this.$('mp').classList.add('hidden'); },
   async back() {
@@ -5152,7 +5311,7 @@ const MP = {
   },
   err(t) { this.$('mpErr').textContent = t; },
   noRoom() {
-    this.err('Playing together works only when the game is opened in Claude, signed in. The others need an invite to this game: use Share on the main menu to send it.');
+    this.err('Playing together needs an online room: open the game in IU Arena, or in Claude while signed in (send the others an invite with Share on the main menu).');
   },
   async host() {
     this.err(''); this.$('mpHost').disabled = true;
@@ -5190,11 +5349,12 @@ const MP = {
     if (!$('mp')) return;
     $('mpMe').textContent = Net.name();
     $('mpCodeShow').textContent = Net.code || '-----';
-    const isHost = Net.role === 'host', n = Net.friends.size, full = n + 1 > MP_MAX;
-    $('mpCopy').classList.toggle('hidden', !isHost);
+    const isHost = Net.role === 'host', n = Net.friends.size, full = n + 1 > MP_MAX, inArena = Net.api === IURoom;
+    $('mpCodeShow').classList.toggle('hidden', inArena);
+    $('mpCopy').classList.toggle('hidden', !isHost || inArena);
     $('mpStart').classList.toggle('hidden', !isHost);
     $('mpStart').disabled = !n;
-    $('mpCodeLabel').textContent = isHost ? 'Your game code: send it to the others' : 'You joined game';
+    $('mpCodeLabel').textContent = inArena ? 'Everyone in this Arena room plays together. The first one here hosts.' : isHost ? 'Your game code: send it to the others' : 'You joined game';
     // who is here
     const list = [{ name: Net.name() + ' (you)', host: isHost }, ...[...Net.friends.values()].map((f) => ({ name: f.name, host: f.pres && f.pres.r === 'host' }))];
     const box = $('mpPlayers');
@@ -5211,7 +5371,8 @@ const MP = {
         (isHost ? '' : '<p class="dim">The host chooses these.</p>');
     }
     let st;
-    if (isHost) st = !n ? 'Waiting for others to join...' : full ? `The game is full: only the first ${MP_MAX} play.` : 'Start when everyone is here.';
+    if (!Net.room) st = this.entering ? 'Joining the Arena room...' : '';
+    else if (isHost) st = !n ? (inArena ? 'Waiting for others to join... Alone, you can go Back and play on your own meanwhile.' : 'Waiting for others to join...') : full ? `The game is full: only the first ${MP_MAX} play.` : 'Start when everyone is here.';
     else if (Net.role === 'guest') st = Net.hostFriend() ? 'Connected. Waiting for the host to start the game...' : 'Looking for the game... Make sure the code is right.';
     else st = '';
     $('mpStatus').textContent = st;
@@ -5249,9 +5410,9 @@ G.setMode = (id) => {
 
 // ---------- setup ----------
 function resize() {
-  G.dpr = Math.min(window.devicePixelRatio || 1, Input.isTouch ? 1.6 : 2);
-  G.W = canvas.width = Math.floor(innerWidth * G.dpr);
-  G.H = canvas.height = Math.floor(innerHeight * G.dpr);
+  G.dpr = G.demo ? 1 : Math.min(window.devicePixelRatio || 1, Input.isTouch ? 1.6 : 2);
+  G.W = canvas.width = G.demo ? 1280 : Math.floor(innerWidth * G.dpr);
+  G.H = canvas.height = G.demo ? 720 : Math.floor(innerHeight * G.dpr);
   let z = Math.min(G.W, G.H) / (TILE * 11);
   z = Math.max(z, G.W / (TILE * 26));
   G.baseZ = z;
@@ -6976,6 +7137,7 @@ function drawBubbles() {
 let last = performance.now();
 G.menuT = 0;
 function frame(now) {
+  if (G.demo) { last = now; requestAnimationFrame(frame); return; } // recording the demo: it steps the game itself
   const dt = Math.min(0.05, (now - last) / 1000);
   last = now;
   handleActions();
@@ -7061,7 +7223,7 @@ async function setupApp() {
   try { desktop = await window.claude.use('desktop'); } catch (_) {}
   if (!desktop) return;
   if (desktop.app) { // running inside the installed app
-    desktop.app.dock.setIcon(iconPNG(256)).catch(() => {});
+    
     return;
   }
   const btn = document.getElementById('btnApp');
@@ -7102,4 +7264,242 @@ globalThis.IUArenaTest = {
     await G.booted;
     return Save.summary();
   },
+  // games together in IU Arena's room: open "Play together", which joins the room
+  async join() {
+    await G.booted;
+    if (!Net.arena()) return false;
+    if (Net.room) return true;
+    if (!document.getElementById('warn').classList.contains('hidden')) document.getElementById('btnWarn').click();
+    MP.show();
+    return !!(await (MP.entering || Promise.resolve(!!Net.room)));
+  },
+  // one real action: the host starts the game for everyone in the lobby; otherwise a chat line
+  send() {
+    if (!Net.room) return 'not in a room';
+    if (Net.phase === 'lobby' && Net.role === 'host' && Net.friends.size) { MP.start(); return 'start'; }
+    if (Net.phase === 'play') { G.chatSend(0); return 'chat'; }
+    Net.say(0);
+    return 'chat';
+  },
+  // how many of the others' actions this game has taken in
+  received() { return Net.got; },
 };
+
+// ===== js/demo.js =====
+'use strict';
+// ---------- demo for the IU Arena trailer ----------
+// Only when globalThis.IUArenaRecording === true before the game starts (never from the menu).
+// It registers globalThis.IUArenaDemo: each scene is played by this game's own engine (world, player,
+// monster, building, lights, particles) on a fixed cave seed with fixed random numbers, with the
+// player's keys and taps simulated here, one 1/30 s step per frame. Nothing goes online, nothing is
+// saved, no time or reward is kept, and the clock and requestAnimationFrame do not matter.
+// The scenes match IU-VIDEO.md.
+const DEMO_SEED = 73519;
+const DEMO_FPS = 30;
+
+const Demo = {
+  scene: -1, f: 0, ox: 0, oy: 0, out: null,
+  // build things for the scenes on the spot, the way a player would
+  pick(id) { G.select(BUILDS.findIndex((b) => b.id === id)); },
+  at(tx, ty) { return [tx * TILE + 16, ty * TILE + 16]; },
+  // a tap on the screen over tile (tx, ty): the phone way of building
+  tap(tx, ty) {
+    const z = G.cam.z, [wx, wy] = this.at(tx, ty);
+    G.tapBuild({ x: (G.W / 2 + (wx - G.cam.x) * z) / G.dpr, y: (G.H / 2 + (wy - G.cam.y) * z) / G.dpr });
+  },
+  wall(tx, ty, t, hp = 1) {
+    const w = G.world;
+    w.setTile(tx, ty, t);
+    const i = ty * w.w + tx;
+    w.hp[i] = w.maxhp[i] * hp;
+  },
+  monster(tx, ty) {
+    const [x, y] = this.at(tx, ty), m = new Monster(x, y, G.monsterCount++, 0);
+    m.setState('hunt'); m.target = { x: G.player.x, y: G.player.y }; m.lastSeen = G.time; m.face = 0; m.rage = 1;
+    G.monsters = [m];
+    return m;
+  },
+  put(tx, ty, face = 0) {
+    const p = G.player;
+    [p.x, p.y] = this.at(tx, ty); p.vx = p.vy = 0; p.face = face;
+    G.cam.x = p.x; G.cam.y = p.y;
+  },
+
+  // the same cave every time, with one long tunnel cut through it for the camera
+  setup(k) {
+    // every scene starts from the same game state: the game's own timers (heartbeat, drips, rumbles, whispers...) included
+    if (!this.base) { this.base = {}; for (const [key, v] of Object.entries(G)) if (typeof v === 'number' || typeof v === 'boolean') this.base[key] = v; this.baseCam = { ...G.cam }; }
+    Object.assign(G, this.base); Object.assign(G.cam, this.baseCam);
+    seedRandom(1000 + k * 7919);
+    G.demo = true;
+    if (!this.ladderSpot) this.ladderSpot = G.ladderSpot;
+    G.ladderSpot = this.ladderSpot;
+    this.amber = false; this.queue = null;
+    this.timers = []; this.clock = 0;
+    resize();
+    Sound.setTension && Sound.setTension(0);
+    G.modeId = 'medium'; G.mode = MODES.medium; // (not saved: Save writes nothing in the demo)
+    newGame(DEMO_SEED);
+    const w = G.world, s = G.gen.spawn;
+    let ox = clamp(s.x - 14, 14, w.w - 64), oy = clamp(s.y, 8, w.h - 8);
+    const c = G.camp;
+    if (c && Math.abs(c.y / TILE - oy) < 12 && c.x / TILE > ox - 16 && c.x / TILE < ox + 64) oy = clamp(oy + (c.y / TILE > oy ? -20 : 20), 8, w.h - 8);
+    this.ox = ox; this.oy = oy;
+    for (let x = ox - 14; x <= ox + 52; x++) {
+      for (let y = oy - 1; y <= oy + 1; y++) w.setTile(x, y, T.FLOOR);
+      w.setTile(x, oy - 2, (x % 9) === 4 ? T.IRON : T.STONE);
+      w.setTile(x, oy + 2, (x % 11) === 6 ? T.CRYSTAL : T.GRANITE);
+    }
+    G.pickups = G.pickups.filter((pk) => Math.abs(pk.y / TILE - oy) > 3 || pk.x / TILE < ox - 14 || pk.x / TILE > ox + 52);
+    G.critters = []; G.monsters = []; G.props = []; G.torches = []; G.candles = [];
+    const p = G.player;
+    p.hunger = p.thirst = p.hp = 100; p.stam = 100;
+    p.give('wood', 40); p.give('stone', 20); p.give('amber', 8); p.give('resin', 6); p.give('copper', 6); p.give('iron', 6);
+    p.hammers.add('amberhammer'); p.hammer = 'amberhammer';
+    p.picks.add('copperpick'); p.pick = 'copperpick';
+    G.state = 'play';
+    this.scene = k; this.f = 0;
+    DEMO_SCENES[k].setup.call(this, ox, oy);
+    Input.keys.clear(); Input.actions.length = 0; Input.mouse.inside = false;
+    G.toast = () => {}; // no messages over the picture
+  },
+  step(k) {
+    const sc = DEMO_SCENES[k], b = this.f / (DEMO_FPS * 60 / IUArenaDemo.bpm); // in beats
+    Input.keys.clear();
+    for (const key of sc.keys.call(this, b, this.f) || []) Input.keys.add(key);
+    if (sc.event) sc.event.call(this, b, this.f);
+    Input.poll();
+    update(1 / DEMO_FPS);
+    this.clock += 1 / DEMO_FPS;
+    this.runTimers();
+    this.f++;
+  },
+  // the game's own timers (setTimeout) run on the demo's clock, one 1/30 s step per frame, not on the wall clock
+  timers: [], clock: 0,
+  runTimers() {
+    const due = this.timers.filter((t) => t.at <= this.clock + 1e-9);
+    this.timers = this.timers.filter((t) => t.at > this.clock + 1e-9);
+    for (const t of due.sort((a, b) => a.at - b.at || a.n - b.n)) { try { t.fn(); } catch (_) {} }
+  },
+  frame(k, i) {
+    const other = Math.random, otherTimeout = globalThis.setTimeout;
+    Math.random = demoRandom; // the demo's own fixed sequence, only while it draws
+    let n = 0;
+    globalThis.setTimeout = (fn, ms) => { if (typeof fn === 'function') this.timers.push({ fn, at: this.clock + (+ms || 0) / 1000, n: n++ }); return 0; };
+    try {
+      if (k !== this.scene || i < this.f) this.setup(k);
+      while (this.f < i) this.step(k);
+      render();
+    } finally { Math.random = other; globalThis.setTimeout = otherTimeout; }
+    if (!this.out) { this.out = document.createElement('canvas'); this.out.width = 1280; this.out.height = 720; }
+    const g = this.out.getContext('2d', { alpha: false });
+    g.fillStyle = '#000'; g.fillRect(0, 0, 1280, 720);
+    g.drawImage(canvas, 0, 0, 1280, 720);
+    return this.out;
+  },
+};
+
+// ---------- the scenes (see IU-VIDEO.md) ----------
+// keys(beat, frame): the keys held on that frame; event(beat, frame): a tap or a change in the cave
+const once = (f, at) => f === Math.round(at * 15); // beat -> frame at 120 BPM
+const DEMO_SCENES = [
+  { // 0: the hook: it smashes through your wall
+    setup(ox, oy) {
+      for (let y = oy - 1; y <= oy + 1; y++) this.wall(ox + 8, y, T.W_WOOD, 0.08);
+      this.put(ox + 12, oy, Math.PI); this.monster(ox + 4, oy);
+      G.addTorch(...this.at(ox + 10, oy - 1), 'torch');
+    },
+    keys(b) { return b < 1.6 ? [] : ['ArrowRight', 'ShiftLeft']; },
+  },
+  { // 1: dig: the pickaxe bites into the rock
+    setup(ox, oy) {
+      this.wall(ox + 22, oy - 1, T.STONE); this.wall(ox + 22, oy, T.COPPER); this.wall(ox + 22, oy + 1, T.STONE);
+      this.wall(ox + 23, oy, T.STONE); this.wall(ox + 24, oy, T.AMBER);
+      this.put(ox + 21, oy, 0);
+      G.addTorch(...this.at(ox + 19, oy - 1), 'lantern');
+    },
+    keys() { return ['KeyF', 'ArrowRight']; },
+  },
+  { // 2: build: three walls across the tunnel, tap tap tap
+    setup(ox, oy) {
+      this.put(ox + 20, oy, Math.PI); this.pick('b_wood');
+      G.addTorch(...this.at(ox + 22, oy - 1), 'torch');
+    },
+    keys() { return []; },
+    event(b, f) {
+      const x = this.ox + 18;
+      if (once(f, 1)) this.tap(x, this.oy - 1);
+      if (once(f, 2)) this.tap(x, this.oy);
+      if (once(f, 3)) this.tap(x, this.oy + 1);
+      if (once(f, 4.5)) this.pick('b_stone');
+      if (once(f, 5)) this.tap(x - 1, this.oy);
+      if (once(f, 6)) this.pick('b_lantern');
+      if (once(f, 6.5)) this.tap(x + 1, this.oy + 1);
+    },
+  },
+  { // 3: run: it hunts you down the tunnel
+    setup(ox, oy) {
+      this.put(ox + 6, oy, 0); this.monster(ox - 2, oy);
+    },
+    keys(b) { return ['ArrowRight', ...(b < 6 ? ['ShiftLeft'] : [])]; },
+  },
+  { // 4: hold the line: it breaks the wood, the amber wall sticks it fast
+    setup(ox, oy) {
+      for (let y = oy - 1; y <= oy + 1; y++) this.wall(ox + 26, y, T.W_WOOD, 0.12);
+      this.put(ox + 29, oy, Math.PI); this.monster(ox + 22, oy); this.pick('b_amber');
+      G.addTorch(...this.at(ox + 30, oy + 1), 'campfire');
+    },
+    keys() { return []; },
+    event(b, f) {
+      // when the wood gives way, an amber wall goes up in the gap (one tap each, as fast as building allows)
+      const x = this.ox + 27, w = G.world;
+      if (!this.amber && f > 15 && w.get(this.ox + 26, this.oy) === T.FLOOR) { this.amber = true; this.queue = [this.oy, this.oy - 1, this.oy + 1]; }
+      if (this.queue && this.queue.length && G.player.buildCd <= 0) {
+        const y = this.queue.shift();
+        this.tap(x, y);
+        // (the amber is fresh: it gives way quickly here so the stun shows inside the scene)
+        const i = y * w.w + x;
+        if (w.t[i] === T.W_AMBER) w.hp[i] = Math.min(w.hp[i], 16);
+      }
+    },
+  },
+  { // 5: day 7: the rescue ladder drops into the tunnel and daylight pours down
+    setup(ox, oy) {
+      this.put(ox + 12, oy, 0); this.monster(ox + 1, oy);
+      G.ladderSpot = () => ({ x: (this.ox + 30) * TILE + 16, y: this.oy * TILE + 16 }); // in this tunnel, for the camera
+      G.day = RESCUE.day - 1;
+    },
+    keys(b) { const L = G.ladder; return b < 2 || (L && G.player.x > L.x - 8) ? [] : ['ArrowRight', 'ShiftLeft']; }, // run to the ladder and stop there
+    event(b, f) { if (once(f, 0.5)) G.newDay(RESCUE.day); },
+  },
+  { // 6: climb out: you made it
+    setup(ox, oy) {
+      G.ladderSpot = () => ({ x: (this.ox + 30) * TILE + 16, y: this.oy * TILE + 16 });
+      G.day = RESCUE.day - 1; G.newDay(RESCUE.day);
+      this.put(ox + 30, oy, -Math.PI / 2); G.player.y += 18;
+      this.monster(ox + 10, oy); // far behind: it comes too late
+    },
+    keys() { return ['KeyF']; },
+  },
+];
+
+if (globalThis.IUArenaRecording === true) {
+  globalThis.IUArenaDemo = {
+    bpm: 120,
+    music: 'dark cave pulse: low drones and a heartbeat kick, rising strings for the chase, a held breath, then a warm bright chord as daylight comes in',
+    scenes: [
+      { tag: 'smash-in', act: 0, beats: 4, action: 'The monster smashes through a wooden barricade as you run', cues: [[1, 'boost'], [2, 'hit']] },
+      { tag: 'dig', act: 1, beats: 8, action: 'Your copper pickaxe digs through stone, copper and amber', cues: [[1, 'hit'], [3, 'hit'], [5, 'hit'], [7, 'hit']] },
+      { tag: 'build', act: 1, beats: 8, action: 'Tap, tap, tap: a wooden wall across the tunnel, then stone and a lantern', cues: [[1, 'block'], [2, 'block'], [3, 'block'], [5, 'block'], [6, 'lift']] },
+      { tag: 'chase', act: 2, beats: 8, action: 'It hunts you down the long dark tunnel and you outrun it', cues: [[0, 'boost'], [4, 'switch'], [6, 'skid']] },
+      { tag: 'amber-wall', act: 2, beats: 8, action: 'It breaks your wall, your amber wall sticks it fast', cues: [[2, 'hit'], [3, 'block'], [4, 'hit']] },
+      { tag: 'ladder-drops', act: 3, beats: 12, action: 'Day 7: the rescue ladder drops and daylight pours in, you sprint to it', cues: [[0, 'ring'], [2, 'boost'], [8, 'lift']] },
+      { tag: 'climb-out', act: 3, beats: 4, action: 'You climb the ladder out of the cave', cues: [[1, 'lift'], [3, 'finish']] },
+    ],
+    async draw(sceneIndex, frameIndex, frameCount) {
+      await G.booted;
+      if (!(sceneIndex >= 0 && sceneIndex < DEMO_SCENES.length)) throw new Error('no scene ' + sceneIndex);
+      return Demo.frame(sceneIndex, Math.max(0, frameIndex | 0));
+    },
+  };
+}

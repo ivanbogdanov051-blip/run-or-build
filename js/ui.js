@@ -17,10 +17,11 @@ const UI = {
 
     // hotbar: folded up it is one small button showing what you build; tap it (or Tab) to open every build
     const keyName = (i) => (i < 9 ? String(i + 1) : ['0', '-', '=', 'B', 'V', 'N', 'J', 'K', 'L', 'U'][i - 9] || '');
-    this.els.hotbar.innerHTML = '<button class="cur" aria-label="Choose what to build" aria-expanded="false"><img alt=""><span class="ct"><b></b><span class="c"></span></span><span class="car">&#9650;</span></button>' +
+    this.els.hotbar.innerHTML = '<button class="cur" aria-label="Choose what to build" aria-expanded="false"><canvas class="ico" width="64" height="64"></canvas><span class="ct"><b></b><span class="c"></span></span><span class="car">&#9650;</span></button>' +
       '<div class="pick hidden"><div class="slots">' + BUILDS.map((b, i) =>
-      `<button class="hs" data-i="${i}" aria-label="${b.name}"><span class="k">${keyName(i)}</span><img src="${Tex.iconURL[b.id]}" alt=""><span class="c"></span></button>`).join('') + '</div>' +
+      `<button class="hs" data-i="${i}" aria-label="${b.name}"><span class="k">${keyName(i)}</span>${Tex.ico(b.id)}<span class="c"></span></button>`).join('') + '</div>' +
       '<button class="hbArrow l hidden" aria-label="Scroll builds left">&#8249;</button><button class="hbArrow r hidden" aria-label="Scroll builds right">&#8250;</button></div>';
+    Tex.paint(this.els.hotbar);
     this.cur = this.els.hotbar.querySelector('.cur');
     this.pickEl = this.els.hotbar.querySelector('.pick');
     this.cur.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); this.toggleBuilds(); });
@@ -41,7 +42,8 @@ const UI = {
 
     // consumables
     this.els.consum.innerHTML = USE_ORDER.map((id) =>
-      `<button class="cs hidden" data-id="${id}" aria-label="${ITEMS[id].name}" title="${ITEMS[id].name}"><span class="k">${ITEMS[id].key}</span><img src="${Tex.iconURL[id]}" alt=""><span class="n"></span></button>`).join('');
+      `<button class="cs hidden" data-id="${id}" aria-label="${ITEMS[id].name}" title="${ITEMS[id].name}"><span class="k">${ITEMS[id].key}</span>${Tex.ico(id)}<span class="n"></span></button>`).join('');
+    Tex.paint(this.els.consum);
     this.cs = [...this.els.consum.querySelectorAll('.cs')];
     this.cs.forEach((c) => c.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); if (G.state === 'play') G.player.consume(c.dataset.id); }));
 
@@ -52,7 +54,7 @@ const UI = {
     $('shopList').addEventListener('click', (e) => { const b = e.target.closest('[data-buy]'); if (b) G.buy(+b.dataset.buy); });
     $('shopSell').addEventListener('click', (e) => { const b = e.target.closest('[data-sell]'); if (b) G.sell(+b.dataset.sell); });
     $('shopClose').addEventListener('click', () => this.closeShop());
-    $('shopGoldIc').src = Tex.iconURL.gold;
+    Tex.paint($('shop'));
     this.initChat();
     setTimeout(() => this.els.keyHint.style.opacity = '0', 25000);
   },
@@ -186,14 +188,15 @@ const UI = {
     const c = G.camp, p = G.player;
     if (!c) return;
     document.getElementById('shopGold').textContent = p.count('gold');
-    const row = (attr, icon, name, sub, price, ok) => `<button class="srow${ok ? '' : ' no'}" ${attr}><img src="${Tex.iconURL[icon]}" alt=""><span class="sn"><b>${name}</b>${sub ? `<i>${sub}</i>` : ''}</span><span class="sp">${price}</span></button>`;
-    const goldTag = (n) => `<img src="${Tex.iconURL.gold}" alt="gold">${n}`;
+    const row = (attr, icon, name, sub, price, ok) => `<button class="srow${ok ? '' : ' no'}" ${attr}>${Tex.ico(icon)}<span class="sn"><b>${name}</b>${sub ? `<i>${sub}</i>` : ''}</span><span class="sp">${price}</span></button>`;
+    const goldTag = (n) => `${Tex.ico('gold', 'gold')}${n}`;
     document.getElementById('shopList').innerHTML = c.stock.length ? c.stock.map((s, k) => {
       const it = ITEMS[s.id], have = s.unique && p.owns(s.id);
       return row(`data-buy="${k}"`, s.id, `${it.name}${s.n > 1 ? ' ×' + s.n : ''}`, s.unique ? (have ? 'you have one' : it.desc) : it.desc || '', goldTag(s.price), !have && p.count('gold') >= s.price);
     }).join('') : '<p class="dim">Nothing left. He will find more soon.</p>';
     document.getElementById('shopSell').innerHTML = (c.buys || []).map(([id, n, g, deal], k) =>
       row(`data-sell="${k}"`, id, `${n} ${ITEMS[id].name.toLowerCase()}`, `you have ${p.count(id)}${deal ? ' · good price' : ''}`, '+' + goldTag(g), p.count(id) >= n)).join('');
+    Tex.paint(document.getElementById('shop'));
     this.shopNext = '';
   },
 
@@ -307,7 +310,7 @@ const UI = {
     const costHTML = (b) => {
       if (b.fix) return p.W ? '<i class="ok">fix · reinforce</i>' : '<i class="no">needs a wrench</i>';
       if (b.once && G.bed) return '<i class="ok">pack up</i>';
-      return Object.entries(b.cost).map(([k, v]) => `<i class="${p.count(k) < v ? 'no' : ''}"><img src="${Tex.iconURL[k]}" alt="">${v}</i>`).join('');
+      return Object.entries(b.cost).map(([k, v]) => `<i class="${p.count(k) < v ? 'no' : ''}">${Tex.ico(k)}${v}</i>`).join('');
     };
     this.slots.forEach((s, i) => {
       const b = BUILDS[i];
@@ -317,13 +320,15 @@ const UI = {
       const done = b.once && !!G.bed;
       s.classList.toggle('done', done);
       s.querySelector('.c').innerHTML = b.fix ? (p.W ? '<i class="ok">fix</i>' : '') : costHTML(b);
+      Tex.paint(s);
       s.title = b.fix ? (p.W ? `Fix wall: aim at one of your walls to fix it${p.W.rf ? ', or make a whole one stronger' : ''}` : 'Fix wall: find a wrench first') : done ? `${b.name}: you have one (it is on your map). Aim at it and build to pack it up.` : `${b.name}: ${cost}`;
     });
     // the folded bar: the chosen build, its cost, and whether you can make it
     const b = BUILDS[p.sel];
-    this.cur.querySelector('img').src = Tex.iconURL[b.id];
+    this.cur.querySelector('.ico').dataset.ic = b.id;
     this.cur.querySelector('b').textContent = b.name;
     this.cur.querySelector('.c').innerHTML = costHTML(b);
+    Tex.paint(this.cur);
     this.cur.classList.toggle('lock', !!(p.H.tier < b.req || (b.fix && !p.W)));
     this.cur.title = Input.isTouch ? 'Tap to choose what to build' : 'Click or press Tab to choose what to build (Q / E, 1-9, 0, -, =, B, V, N, J, K, L, U, wheel)';
     // when you pick another build (keys, wheel), bring it into view; otherwise leave the row where you scrolled it
@@ -346,13 +351,14 @@ const UI = {
     // gear: current hammer, pickaxe, relics, materials
     if (p.hunter) return; // the gear row shows your buffs instead
     const html = [
-      `<div class="g${p.hammers.size > 1 ? ' sw' : ''}" data-tool="hammer" title="${p.H.name}: ${p.H.desc}${p.hammers.size > 1 ? ' (Z or tap to switch)' : ''}"><img src="${Tex.iconURL[p.hammer]}" alt="${p.H.name}">${p.hammers.size > 1 ? `<i>${p.hammers.size}</i>` : ''}</div>`,
-      `<div class="g${p.picks.size > 1 ? ' sw' : ''}" data-tool="pick" title="${p.P.name}: ${p.P.desc}${p.picks.size > 1 ? ' (X or tap to switch)' : ''}"><img src="${Tex.iconURL[p.pick]}" alt="${p.P.name}">${p.picks.size > 1 ? `<i>${p.picks.size}</i>` : ''}</div>`,
-      ...(p.wrench ? [`<div class="g" title="${p.W.name}: ${p.W.desc} (use Fix wall)"><img src="${Tex.iconURL[p.wrench]}" alt="${p.W.name}"></div>`] : []),
-      ...[...p.relics].map((r) => `<div class="g relic" title="${ITEMS[r].name}: ${ITEMS[r].desc}"><img src="${Tex.iconURL[r]}" alt="${ITEMS[r].name}"></div>`),
+      `<div class="g${p.hammers.size > 1 ? ' sw' : ''}" data-tool="hammer" title="${p.H.name}: ${p.H.desc}${p.hammers.size > 1 ? ' (Z or tap to switch)' : ''}">${Tex.ico(p.hammer, p.H.name)}${p.hammers.size > 1 ? `<i>${p.hammers.size}</i>` : ''}</div>`,
+      `<div class="g${p.picks.size > 1 ? ' sw' : ''}" data-tool="pick" title="${p.P.name}: ${p.P.desc}${p.picks.size > 1 ? ' (X or tap to switch)' : ''}">${Tex.ico(p.pick, p.P.name)}${p.picks.size > 1 ? `<i>${p.picks.size}</i>` : ''}</div>`,
+      ...(p.wrench ? [`<div class="g" title="${p.W.name}: ${p.W.desc} (use Fix wall)">${Tex.ico(p.wrench, p.W.name)}</div>`] : []),
+      ...[...p.relics].map((r) => `<div class="g relic" title="${ITEMS[r].name}: ${ITEMS[r].desc}">${Tex.ico(r, ITEMS[r].name)}</div>`),
     ].join('');
     this.els.gear.innerHTML = html + '<div class="brk"></div>' +
-      MATS.filter((k, i) => i < 4 || p.count(k) > 0).map((k) => `<div class="mat" title="${ITEMS[k].name}"><img src="${Tex.iconURL[k]}" alt="${ITEMS[k].name}"><b>${p.count(k)}</b></div>`).join('');
+      MATS.filter((k, i) => i < 4 || p.count(k) > 0).map((k) => `<div class="mat" title="${ITEMS[k].name}">${Tex.ico(k, ITEMS[k].name)}<b>${p.count(k)}</b></div>`).join('');
+    Tex.paint(this.els.gear);
   },
 
   // your bed: a bed picture in a soft ring; far away it sits on the edge with an arrow toward it

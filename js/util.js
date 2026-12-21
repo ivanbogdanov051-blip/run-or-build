@@ -1,4 +1,13 @@
 'use strict';
+// Recording the IU Arena demo (see js/demo.js): fixed random numbers, so two recordings match.
+// While recording, the page starts from a fixed seed (the textures come out the same), and the demo
+// draws each frame with demoRandom(), its own sequence that seedRandom(n) starts over, so nothing that
+// runs between frames can shift it. Not used in a normal game.
+let demoRand = 0, bootRand = 20261221;
+function seedRandom(n) { demoRand = n | 0; }
+function mulberry(s) { s = (s + 0x6D2B79F5) | 0; let t = Math.imul(s ^ (s >>> 15), 1 | s); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return [s, ((t ^ (t >>> 14)) >>> 0) / 4294967296]; }
+function demoRandom() { const [s, r] = mulberry(demoRand); demoRand = s; return r; }
+if (globalThis.IUArenaRecording === true) Math.random = () => { const [s, r] = mulberry(bootRand); bootRand = s; return r; };
 // ---------- small math helpers shared by every file ----------
 const TAU = Math.PI * 2;
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);

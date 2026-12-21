@@ -17,8 +17,8 @@
   <div class="lrow"><span id="loadText">Lighting the lamp...</span><span id="loadPct">0%</span></div>
 </div>
 <script>
-  // 12 game scripts + 4 steps of start-up work
-  Loader.start(16);
+  // 13 game scripts + 4 steps of start-up work
+  Loader.start(17);
   document.addEventListener('load', (e) => { if (e.target.tagName === 'SCRIPT') Loader.step('Lighting the lamp...'); }, true);
 </script>
 <canvas id="game"></canvas>
@@ -108,7 +108,7 @@
     <h2>The cave man</h2>
     <p id="shopSay" class="say"></p>
     <p id="shopNext" class="dim" aria-live="off"></p>
-    <p class="purse">You have <img id="shopGoldIc" alt=""> <b id="shopGold">0</b> gold</p>
+    <p class="purse">You have <canvas id="shopGoldIc" class="ico" width="64" height="64" data-ic="gold" role="img" aria-label="gold"></canvas> <b id="shopGold">0</b> gold</p>
     <h3 class="shopH">Lost things for sale</h3>
     <div class="shopList" id="shopList"></div>
     <h3 class="shopH">He buys</h3>
@@ -167,5 +167,6 @@
 <script src="js/ui.js"></script>
 <script src="js/net.js"></script>
 <script src="js/main.js"></script>
+<script src="js/demo.js"></script>
 </body>
 </html>
