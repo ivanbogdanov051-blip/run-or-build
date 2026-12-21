@@ -11,7 +11,8 @@ const path = require('path');
 
 const ROOT = path.join(__dirname, '..');
 const OUT = path.join(ROOT, 'arena');
-const read = (f) => fs.readFileSync(path.join(ROOT, f), 'utf8');
+// (a Windows checkout may have CRLF line ends: the build works on LF, the same everywhere)
+const read = (f) => fs.readFileSync(path.join(ROOT, f), 'utf8').replace(/\r\n/g, '\n');
 
 // cut out one piece of text that must be there exactly once
 function cut(s, re, what, by = '') {
