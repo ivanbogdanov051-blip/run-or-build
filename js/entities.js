@@ -22,6 +22,9 @@ class Player {
     this.swing = 0; this.swingTool = 'hammer';
     this.walk = 0; this.stepD = 0; this.invuln = 0; this.hurtT = 0; this.lastHurt = -99;
     this.buff = 0; this.alive = true; this.cause = '';
+    // online: reviving a teammate, hitting one, being down; and climbing the rescue ladder
+    this.reviveT = 0; this.hitCd = 0; this.downT = 0; this.selfRev = 0; this.killer = '';
+    this.escaped = false; this.climbT = 0;
     this.warned = {};
     this.stats = { built: 0, mined: 0, found: 0 };
   }
@@ -74,6 +77,7 @@ class Player {
     const starving = this.hunger <= 0 || this.thirst <= 0;
     let sp = this.sprinting ? 275 : 98;
     if (onWater) sp *= 0.62;
+    if (G.inTar(this.x, this.y)) sp *= 0.5;
     if (starving) sp *= 0.85;
     if (this.hp < 25) sp *= 0.92;
     sp *= M.pSpeed || 1;
@@ -123,7 +127,9 @@ class Player {
     if (this.hunger <= 0) { this.hp -= 1.2 * dt; if (this.hp <= 0) this.die(camp ? 'camp' : 'starved'); }
     if (this.thirst <= 0) { this.hp -= 1.5 * dt; if (this.hp <= 0) this.die(camp ? 'camp' : 'thirst'); }
     if (camp && this.hp <= 0) this.die('camp');
-    if (this.hunger > 50 && this.thirst > 50 && G.time - this.lastHurt > 5) this.hp = Math.min(100, this.hp + 0.6 * dt * (this.relics.has('locket') ? 2 : 1));
+    if (this.hunger > 50 && this.thirst > 50 && G.time - this.lastHurt > 5) this.hp = Math.min(100, this.hp + 0.6 * dt * (this.relics.has('locket') ? 2 : 1) * (G.hearthNear(this) ? 3 : 1));
+    // resting by a campfire you built heals you faster, as long as you are not starving
+    if (this.hunger > 25 && this.thirst > 25 && G.time - this.lastHurt > 2 && G.nearFire(this.x, this.y)) this.hp = Math.min(100, this.hp + 2.2 * dt);
     this.warn('hunger', this.hunger < 25, 'Your stomach is cramping. Eat something.');
     this.warn('thirst', this.thirst < 25, 'Your throat is dry. Find water.');
     this.warn('hp', this.hp < 30, 'You are badly hurt.');
@@ -149,7 +155,7 @@ class Player {
     } else this.walk = lerp(this.walk, Math.round(this.walk / Math.PI) * Math.PI, dt * 6);
 
     // ---- timers ----
-    this.buildCd -= dt; this.useCd -= dt; this.bashCd -= dt; this.drinkCd -= dt; this.failCd -= dt;
+    this.buildCd -= dt; this.useCd -= dt; this.bashCd -= dt; this.drinkCd -= dt; this.failCd -= dt; this.hitCd -= dt;
     this.invuln -= dt; this.hurtT -= dt;
     this.swing = Math.max(0, this.swing - dt * 3.6);
 
@@ -157,7 +163,7 @@ class Player {
     const tg = G.target;
     if (inp.buildHeld && this.buildCd <= 0 && tg) this.tryBuild(tg, inp.buildPressed);
     if (inp.useHeld && tg) this.use(dt, tg);
-    else { this.mineIdx = -1; this.mineProg = Math.max(0, this.mineProg - dt * 60); }
+    else { this.mineIdx = -1; this.mineProg = Math.max(0, this.mineProg - dt * 60); this.reviveT = 0; this.climbT = 0; this.reviving = null; }
   }
 
   // reverse mode: you are the monster, hunting the survivor (G.bot)
@@ -239,7 +245,11 @@ class Player {
     const { tx, ty } = tg;
     if (b.fix) return this.tryFix(tg, fresh);
     if (G.campMask && G.campMask[ty * w.w + tx]) return this.fail('The cave man won\'t let you build in his camp', fresh);
-    if (b.place === 'bed' && G.bed) return this.fail('You already have a bed. It is on your map.', fresh);
+    if (b.place === 'bed' && G.bed) {
+      // aim at your own bed with the bed chosen: pack it up to build it somewhere else
+      if (Math.floor(G.bed.x / TILE) === tx && Math.floor(G.bed.y / TILE) === ty) { if (fresh) G.packBed(); else this.buildCd = 0.3; return; }
+      return this.fail('You already have a bed (it is on your map). Aim at it with the bed chosen to pack it up.', fresh);
+    }
     if (this.H.tier < b.req) return this.fail(`${b.name} needs a stronger hammer`, fresh);
     if (!this.canAfford(b.cost)) return this.fail(`Not enough materials for a ${b.name.toLowerCase()}`, fresh);
     const t = w.get(tx, ty);
@@ -256,21 +266,21 @@ class Player {
       Sound.build(mat);
       G.fx.burst(10, () => ({ x: cx + rr(-14, 14), y: cy + rr(-14, 14), vx: rr(-30, 30), vy: rr(-30, 30), life: rr(0.6, 1.2), size: rr(3, 5), size2: rr(8, 12), col: '#7a6e62', alpha: 0.35, drag: 2.5 }));
       if (mat === 'metal' || mat === 'crystal') G.fx.burst(12, () => ({ x: cx + rr(-10, 10), y: cy + rr(-10, 10), vx: rr(-120, 120), vy: rr(-120, 120), life: rr(0.2, 0.5), size: 1.3, col: mat === 'metal' ? '#ffd27a' : '#9ff4ff', glow: true, shape: 'l', drag: 4 }));
-    } else if (b.place === 'torch') {
-      G.addTorch(cx, cy);
-      Sound.build('wood');
+    } else if (b.place === 'torch' || b.place === 'lantern') {
+      G.addTorch(cx, cy, b.place);
+      Sound.build(b.place === 'lantern' ? 'metal' : 'wood');
+      if (b.tip && !this.warned['tip_' + b.id]) { this.warned['tip_' + b.id] = true; G.toast(b.tip, ''); }
     } else {
       if (t === T.WATER) return this.fail(`Can't put a ${b.name.toLowerCase()} in water`, fresh);
-      if (b.place === 'brazier') { G.addTorch(cx, cy, true); Sound.build('stone'); Sound.flare(); }
+      if (b.place === 'brazier' || b.place === 'campfire') { G.addTorch(cx, cy, b.place); Sound.build('stone'); Sound.flare(); }
       else if (b.place === 'trap') { G.traps.push({ x: cx, y: cy, armed: true }); Net.edit('p', cx, cy); Sound.build('metal'); }
       else if (b.place === 'bed') {
-        G.bed = { kind: 'bed', x: cx, y: cy, seed: Math.random() * 10 };
-        G.props.push(G.bed);
+        G.placeBed(cx, cy);
         Sound.build('wood');
         G.toast(Input.isTouch ? 'Your bed is built and on your map. Tap it, or press USE beside it, to sleep.' : 'Your bed is built and on your map. Press F beside it to sleep.', 'gold');
       } else {
-        G.props.push({ kind: b.place, x: cx, y: cy, cd: 0, ring: 0, fill: 0, seed: Math.random() * 10 });
-        Sound.build(b.place === 'bell' ? 'metal' : b.place === 'ward' ? 'wood' : 'stone');
+        G.addProp(b.place, cx, cy);
+        Sound.build(b.place === 'bell' || b.place === 'chime' ? 'metal' : b.place === 'ward' ? 'wood' : b.place === 'tar' ? 'dirt' : 'stone');
         if (b.place === 'bell') Sound.bell(0.25, 0);
       }
       if (b.tip && !this.warned['tip_' + b.id]) { this.warned['tip_' + b.id] = true; G.toast(b.tip, ''); }
@@ -280,7 +290,7 @@ class Player {
     this.swing = 1; this.swingTool = 'hammer';
     this.stats.built++;
     G.shake = Math.max(G.shake, 1.5);
-    G.noise(cx, cy, this.H.quiet ? 4 : 12);
+    G.noise(cx, cy, (this.H.quiet ? 4 : 12) * (this.relics.has('hushstone') ? 0.5 : 1));
     this.face = Math.atan2(cy - this.y, cx - this.x);
   }
 
@@ -317,6 +327,22 @@ class Player {
 
   use(dt, tg) {
     const w = G.world;
+    // online: hold USE beside a teammate who is down to get them back up
+    const down = G.downFriendNear(this.x, this.y);
+    if (down) {
+      if (this.reviving !== down) { this.reviving = down; this.reviveT = 0; }
+      this.reviveT += dt * (this.relics.has('rope') ? 2 : 1);
+      this.face = Math.atan2(down.player.y - this.y, down.player.x - this.x);
+      if (this.reviveT >= REVIVE.time) { this.reviveT = 0; this.reviving = null; G.reviveFriend(down); }
+      return;
+    }
+    // the rescue ladder: hold USE on it to climb out
+    const L = G.ladder;
+    if (L && dist(L.x, L.y, this.x, this.y) < 30) {
+      this.climbT += dt; this.face = -Math.PI / 2;
+      if (this.climbT >= RESCUE.climb) G.escape();
+      return;
+    }
     // 0) squash a spider or bat that is on you
     for (const c of G.critters) {
       if (!c.dead && this.bashCd <= 0 && dist(this.x, this.y, c.x, c.y) < 40) { c.kill(); this.bashCd = 0.5; this.swing = 1; this.swingTool = 'hammer'; return; }
@@ -325,6 +351,7 @@ class Player {
     const m = G.nearestMonster(this.x, this.y);
     if (m && m.state !== 'dormant' && m.stunT <= 0 && this.bashCd <= 0 && dist(this.x, this.y, m.x, m.y) < 48) {
       m.stun(this.H.stun);
+      if (this.H.heal) { this.hp = Math.min(100, this.hp + this.H.heal); G.floats.add(this.x, this.y - 16, `+${this.H.heal} health`, '#ffd890'); }
       const a = Math.atan2(m.y - this.y, m.x - this.x);
       m.vx += Math.cos(a) * 240; m.vy += Math.sin(a) * 240;
       if (Net.role === 'guest') Net.edit('z', G.monsters.indexOf(m), this.H.stun, Math.round(Math.cos(a) * 240), Math.round(Math.sin(a) * 240));
@@ -334,6 +361,11 @@ class Player {
       G.toast(`You smash it with the ${this.H.name.toLowerCase()}!`, '');
       G.noise(this.x, this.y, 10);
       return;
+    }
+    // online, with hitting switched on: bonk a teammate in front of you with your hammer
+    if (this.hitCd <= 0 && Net.settings.pvp === 'on' && G.online()) {
+      const f = G.friendInFront(this);
+      if (f) { this.hitCd = PVP.cd; this.swing = 1; this.swingTool = 'hammer'; G.hitFriend(f); return; }
     }
     const { tx, ty } = tg;
     const t = w.get(tx, ty), d = TD[t];
@@ -379,7 +411,7 @@ class Player {
       G.fx.burst(5, () => ({ x: ex, y: ey, vx: Math.cos(toward) * rr(30, 110) + rr(-50, 50), vy: Math.sin(toward) * rr(30, 110) + rr(-50, 50), vz: rr(30, 90), g: 300, bounce: 0.3, life: rr(0.6, 1.2), size: rr(1.5, 3), col: col, shape: 's', vr: rr(-8, 8), drag: 1.5 }));
       G.fx.burst(3, () => ({ x: ex, y: ey, vx: rr(-20, 20), vy: rr(-20, 20), life: rr(0.6, 1.2), size: 3, size2: 10, col: '#776b5e', alpha: 0.3, drag: 2 }));
       if (d.mat === 'stone' || d.mat === 'metal' || d.mat === 'crystal') G.fx.burst(3, () => ({ x: ex, y: ey, vx: rr(-120, 120), vy: rr(-120, 120), life: rr(0.1, 0.3), size: 1, col: '#ffe9b0', glow: true, shape: 'l', drag: 4 }));
-      G.noise(cx, cy, P.silent ? 3 : 9);
+      G.noise(cx, cy, (P.silent ? 3 : 9) * (this.relics.has('hushstone') ? 0.5 : 1));
       G.shake = Math.max(G.shake, 0.8);
     }
     this.face = Math.atan2(cy - this.y, cx - this.x);
@@ -411,18 +443,21 @@ class Player {
     if (it.hunger) { this.hunger = clamp(this.hunger + it.hunger, 0, 100); parts.push(`+${it.hunger} food`); Sound.eat(); }
     if (it.thirst) { this.thirst = clamp(this.thirst + it.thirst, 0, 100); if (it.thirst > 0) { parts.push(`+${it.thirst} water`); Sound.drink(); } }
     if (it.stamina) { this.stam = 100; this.exhausted = false; this.buff = it.buff; parts.push('energy surge'); }
+    if ((it.hunger > 0 || it.thirst > 0) && this.relics.has('amberheart') && this.hp < 100) { this.hp = Math.min(100, this.hp + 6); parts.push('+6 health'); }
     G.floats.add(this.x, this.y - 16, parts.join(', '), '#e8dccb');
     G.ui.dirty = true;
   }
   quickUse(kind) {
-    const lists = { eat: ['glowcap', 'jerky', 'beans'], drink: ['flask', 'energy'], heal: [this.hp < 55 ? 'medkit' : 'bandage', 'bandage', 'medkit'], flare: ['flare'] };
+    const heal = this.hp < 40 ? ['medkit', 'salve', 'bandage'] : this.hp < 65 ? ['salve', 'bandage', 'medkit'] : ['bandage', 'salve', 'medkit'];
+    const lists = { eat: ['glowcap', 'jerky', 'beans', 'stew'], drink: ['flask', 'energy'], heal, flare: ['flare'] };
     for (const id of lists[kind]) if (this.count(id) > 0) return this.consume(id);
-    G.toast({ eat: 'No food', drink: 'Nothing to drink', heal: 'No bandages or medkits', flare: 'No flares' }[kind], 'warn');
+    G.toast({ eat: 'No food', drink: 'Nothing to drink', heal: 'No bandages, salve or medkits', flare: 'No flares' }[kind], 'warn');
     Sound.deny();
   }
 
-  hurt(dmg, sx, sy, cause) {
+  hurt(dmg, sx, sy, cause, by) {
     if (!this.alive || this.invuln > 0) return;
+    this.killer = by || '';
     if (G.sleep) G.wake(cause === 'monster' ? 'attack' : 'bite'); // woken by it
     // the saint's idol takes the killing blow instead of you, once
     if (this.hp - dmg <= 0 && this.relics.has('idol')) {
@@ -451,9 +486,34 @@ class Player {
   }
   die(cause) {
     if (!this.alive) return;
-    this.alive = false; this.hp = 0; this.cause = cause;
+    this.alive = false; this.hp = 0; this.cause = cause; this.vx = this.vy = 0; this.downT = 0;
     G.addDecal('stain', this.x, this.y, 40, Math.random() * TAU, 1);
-    G.gameOver();
+    // together online you are only down: teammates can get you back up
+    if (G.online()) G.fall(); else G.gameOver();
+  }
+  // everything but your tools and relics: what falls out of your pack when you go down
+  takeLoot() {
+    const out = {};
+    for (const k in this.inv) if (this.inv[k] > 0) { out[k] = this.inv[k]; this.inv[k] = 0; }
+    G.ui.dirty = true;
+    return out;
+  }
+
+  // a player who is down: lying on their side, the lamp out
+  drawDown(ctx) {
+    const suit = this.suit || ['#4d5a3e', '#2c3424', '#3b4630'];
+    ctx.save(); ctx.translate(this.x, this.y);
+    ctx.fillStyle = 'rgba(0,0,0,0.45)'; ctx.beginPath(); ctx.ellipse(1.5, 3, 13, 7, 0, 0, TAU); ctx.fill();
+    ctx.rotate(this.face + Math.PI / 2);
+    ctx.globalAlpha = 0.85;
+    ctx.fillStyle = suit[2]; ctx.beginPath(); ctx.ellipse(-6, 6, 4, 2.6, 0.6, 0, TAU); ctx.fill(); ctx.beginPath(); ctx.ellipse(6, -5, 4, 2.6, -0.4, 0, TAU); ctx.fill();
+    ctx.fillStyle = suit[1]; ctx.beginPath(); ctx.ellipse(0, 0, 9, 6.2, 0, 0, TAU); ctx.fill();
+    ctx.fillStyle = '#8a7a4a'; ctx.beginPath(); ctx.arc(10, 1, 4.6, 0, TAU); ctx.fill();
+    ctx.globalAlpha = 1;
+    ctx.restore();
+    // a slow pulse so teammates can find them
+    const a = 0.35 + Math.sin(G.time * 4) * 0.2;
+    ctx.strokeStyle = `rgba(160,210,255,${a})`; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(this.x, this.y, 18 + Math.sin(G.time * 4) * 2, 0, TAU); ctx.stroke();
   }
 
   draw(ctx) {
@@ -665,7 +725,8 @@ class Monster {
     sp *= 1 + this.crawl * 0.1; // scuttling on all fours
     sp *= G.mode.mSpeed || 1;
     if (w.tileAt(this.x, this.y) === T.WATER) sp *= 0.75;
-    for (const tc of G.torches) if (dist(tc.x, tc.y, this.x, this.y) < (tc.big ? 170 : 115)) { sp *= tc.big ? 0.45 : 0.6; break; }
+    for (const tc of G.torches) { const L = LIGHTS[tc.kind] || LIGHTS.torch; if (dist(tc.x, tc.y, this.x, this.y) < L.slow) { sp *= L.k; break; } }
+    if (G.inTar(this.x, this.y)) sp *= 0.35;
     this.speedNow = sp;
 
     // ---- steering ----
@@ -747,7 +808,7 @@ class Monster {
         G.shake = Math.max(G.shake, v.vol * 4);
         G.fx.burst(4, () => ({ x: cx + rr(-16, 16), y: cy + rr(-16, 16), vx: rr(-15, 15), vy: rr(-15, 15), life: 1.2, size: 4, size2: 12, col: '#6e6458', alpha: 0.3, drag: 2 }));
       }
-      if (w.hp[this.breaking] <= 0) G.breakTile(bx, by, 'monster');
+      if (w.hp[this.breaking] <= 0) G.breakTile(bx, by, 'monster', this);
       // smashing through does not count as giving up
       this.stateT -= dt; this.lastSeen += dt;
     } else this.lunge = damp(this.lunge, 0, 10, dt);
@@ -782,6 +843,12 @@ class Monster {
     for (let i = G.props.length - 1; i >= 0; i--) {
       const pr = G.props[i];
       if (pr.kind === 'ward' && dist(pr.x, pr.y, this.x, this.y) < 2.6 * TILE) G.burstWard(i, this);
+    }
+    // it wrecks any bed it comes across
+    for (const b of G.beds) {
+      if (dist(b.x, b.y, this.x, this.y) > this.r + 20) continue;
+      b.hp -= this.dps() * dt; b.hitT = 0.25;
+      if (b.hp <= 0) { G.breakBed(b, 'monster'); break; }
     }
 
     // ---- sounds ----
@@ -1101,7 +1168,7 @@ class Critter {
   }
   // a torch, brazier, flare or the camp close by: they won't stay near fire
   fire(x, y) {
-    for (const tc of G.torches) if (dist(tc.x, tc.y, x, y) < (tc.big ? 200 : 140)) return tc;
+    for (const tc of G.torches) if (dist(tc.x, tc.y, x, y) < (LIGHTS[tc.kind] || LIGHTS.torch).slow + 28) return tc;
     for (const f of G.flares) if (f.t < f.life && dist(f.x, f.y, x, y) < 220) return f;
     return null;
   }

@@ -1,14 +1,15 @@
 'use strict';
 // ---------- personal progress ----------
 // Everything the game remembers between visits lives in one JSON string under 'progress.v1':
-// the difficulty you last picked, whether you finished the tutorial, and your best time on
-// each difficulty. In IU Arena it is kept by IUArena.storage; anywhere else (GitHub Pages, a
+// the difficulty you last picked, whether you finished the tutorial, your best time on each
+// difficulty, your fastest escape up the rescue ladder on each, and your name for games together
+// (two numbers into the word lists NAME_A and NAME_B, never typed text). In IU Arena it is kept by IUArena.storage; anywhere else (GitHub Pages, a
 // local file) it goes to localStorage as before, and if even that is blocked, to memory.
 const SAVE_KEY = 'progress.v1';
 const SAVE_MODES = ['easy', 'medium', 'hard', 'extra', 'party', 'reverse'];
 
 const Save = {
-  data: { v: 1, mode: 'medium', tut: false, best: {} },
+  data: { v: 1, mode: 'medium', tut: false, best: {}, esc: {}, name: null },
   rev: 0, // the last revision IU Arena confirmed
   memory: new Map(),
   ready: null,
@@ -27,14 +28,21 @@ const Save = {
 
   // only keep what has the right version, type and range
   clean(o) {
-    const d = { v: 1, mode: 'medium', tut: false, best: {} };
+    const d = { v: 1, mode: 'medium', tut: false, best: {}, esc: {}, name: null };
     if (!o || typeof o !== 'object' || o.v !== 1) return null;
+    if (Array.isArray(o.name) && o.name.length === 2 && o.name.every((k) => Number.isInteger(k) && k >= 0 && k < 16)) d.name = [o.name[0], o.name[1]];
     if (SAVE_MODES.includes(o.mode)) d.mode = o.mode;
     d.tut = o.tut === true;
     if (o.best && typeof o.best === 'object') {
       for (const id of SAVE_MODES) {
         const t = o.best[id];
         if (typeof t === 'number' && isFinite(t) && t > 0 && t < 1e7) d.best[id] = Math.round(t * 100) / 100;
+      }
+    }
+    if (o.esc && typeof o.esc === 'object') {
+      for (const id of SAVE_MODES) {
+        const t = o.esc[id];
+        if (typeof t === 'number' && isFinite(t) && t > 0 && t < 1e7) d.esc[id] = Math.round(t * 100) / 100;
       }
     }
     return d;
@@ -83,13 +91,16 @@ const Save = {
 
   best(id) { return this.data.best[id] || 0; },
   setBest(id, t) { this.data.best[id] = Math.round(t * 100) / 100; this.commit(); },
+  escape(id) { return this.data.esc[id] || 0; },
+  setEscape(id, t) { this.data.esc[id] = Math.round(t * 100) / 100; this.commit(); },
+  setName(n) { this.data.name = n; this.commit(); },
   setMode(id) { if (SAVE_MODES.includes(id) && this.data.mode !== id) { this.data.mode = id; this.commit(); } },
   tutDone() { return this.data.tut; },
   setTutDone() { if (!this.data.tut) { this.data.tut = true; this.commit(); } },
   // a short summary of the progress, for checks
   summary() {
     const d = this.data;
-    return `${d.mode}|${d.tut ? 1 : 0}|` + SAVE_MODES.map((id) => (d.best[id] ? Math.round(d.best[id]) : 0)).join(',');
+    return `${d.mode}|${d.tut ? 1 : 0}|` + SAVE_MODES.map((id) => (d.best[id] ? Math.round(d.best[id]) : 0)).join(',') + '|' + SAVE_MODES.map((id) => (d.esc[id] ? Math.round(d.esc[id]) : 0)).join(',');
   },
 };
 Save.load();

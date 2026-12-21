@@ -281,3 +281,37 @@ body.playing canvas#game{cursor:crosshair}
 #warn .warnBig{font:400 26px/1.25 Georgia,"Times New Roman",serif;color:#f1e4cf;margin:6px 0 12px}
 #warn p{color:#cbbda9;line-height:1.5}
 #warn .dim{color:#8f8272;font-size:14px}
+
+/* ---------- playing together: quick chat and the lobby ---------- */
+#btnChat{display:none}
+body.online #btnChat{display:block}
+#chatLog{position:absolute;left:calc(12px + var(--safeL));bottom:calc(120px + var(--safeB));width:min(300px,60vw);display:flex;flex-direction:column;gap:3px;pointer-events:none}
+#chatLog .cl{padding:4px 9px;border-radius:5px;background:rgba(10,8,7,.72);font-size:13px;color:#d8ecff;transition:opacity .8s;width:fit-content;max-width:100%}
+#chatLog .cl b{color:#9cc8ff;font-weight:600}
+#chatLog .cl.me{color:#ffe2b0}#chatLog .cl.me b{color:#ffc870}
+#chatLog .cl.out{opacity:0}
+#chatPick{position:fixed;right:calc(12px + var(--safeR));top:calc(178px + var(--safeT));z-index:30;width:min(330px,calc(100vw - 24px));display:grid;grid-template-columns:1fr 1fr;gap:5px;
+  padding:8px;border-radius:8px;background:rgba(10,8,6,.94);border:1px solid var(--line);box-shadow:0 6px 24px rgba(0,0,0,.65);pointer-events:auto}
+#chatPick button{display:flex;align-items:center;gap:7px;min-height:38px;padding:4px 9px;border-radius:5px;border:1px solid var(--line);background:rgba(30,22,14,.8);font-size:13.5px;text-align:left}
+#chatPick button:active{transform:scale(.96)}
+#chatPick .k{min-width:16px;font-size:11px;color:var(--amber);opacity:.85}
+body.touch #chatPick .k{display:none}
+#clock .day.sky{color:#e8f2ff}
+.mpName{display:flex;align-items:center;justify-content:center;gap:10px;margin:0 0 6px;font-size:15px}
+.mpName b{color:var(--amber)}
+.panel .mpName button{display:inline-block;margin:0;min-width:0;min-height:34px;padding:4px 12px;font-size:13.5px}
+#mpPlayers{margin:8px 0;text-align:left;background:rgba(0,0,0,.3);border:1px solid var(--line);border-radius:6px;padding:6px 10px}
+#mpPlayers .mpHead{font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:#a8c4dc;margin-bottom:3px}
+#mpPlayers .mpP{font-size:14px;padding:2px 0}
+.setRow{text-align:left;margin:8px 0}
+.setRow>span{display:block;font-size:12.5px;color:#c4b7a5;margin-bottom:4px}
+.seg{display:flex;flex-wrap:wrap;gap:4px}
+.panel .seg button{margin:0;min-width:0;min-height:36px;flex:1 1 auto;padding:4px 8px;font-size:13px;border-radius:5px;background:rgba(20,14,10,.75);border:1px solid var(--line)}
+.panel .seg button.on{border-color:var(--amber);background:rgba(70,40,14,.85);box-shadow:0 0 0 1px var(--amber)}
+.panel .seg button:disabled{cursor:default;opacity:.75}
+.panel .seg button:disabled:not(.on){opacity:.4}
+@media (orientation:portrait) and (max-width:700px){
+  #chatLog{bottom:calc(250px + var(--safeB))}
+  #chatPick{top:auto;bottom:calc(250px + var(--safeB));right:50%;transform:translateX(50%)}
+}
+@media (orientation:portrait) and (max-width:700px){body.chatting #chatLog{visibility:hidden}}

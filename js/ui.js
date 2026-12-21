@@ -16,7 +16,7 @@ const UI = {
     this.mapCtx = this.els.map.getContext('2d');
 
     // hotbar: folded up it is one small button showing what you build; tap it (or Tab) to open every build
-    const keyName = (i) => (i < 9 ? String(i + 1) : ['0', '-', '=', 'B', 'V'][i - 9] || '');
+    const keyName = (i) => (i < 9 ? String(i + 1) : ['0', '-', '=', 'B', 'V', 'N', 'J', 'K', 'L', 'U'][i - 9] || '');
     this.els.hotbar.innerHTML = '<button class="cur" aria-label="Choose what to build" aria-expanded="false"><img alt=""><span class="ct"><b></b><span class="c"></span></span><span class="car">&#9650;</span></button>' +
       '<div class="pick hidden"><div class="slots">' + BUILDS.map((b, i) =>
       `<button class="hs" data-i="${i}" aria-label="${b.name}"><span class="k">${keyName(i)}</span><img src="${Tex.iconURL[b.id]}" alt=""><span class="c"></span></button>`).join('') + '</div>' +
@@ -53,6 +53,7 @@ const UI = {
     $('shopSell').addEventListener('click', (e) => { const b = e.target.closest('[data-sell]'); if (b) G.sell(+b.dataset.sell); });
     $('shopClose').addEventListener('click', () => this.closeShop());
     $('shopGoldIc').src = Tex.iconURL.gold;
+    this.initChat();
     setTimeout(() => this.els.keyHint.style.opacity = '0', 25000);
   },
   // The row scrolls itself rather than relying on the browser, because the game turns off
@@ -113,6 +114,48 @@ const UI = {
     this.showArrows = showArrows;
     row.addEventListener('scroll', showArrows, { passive: true });
     addEventListener('resize', showArrows);
+  },
+  // ---------- quick chat (online): a grid of set lines, nothing can be typed ----------
+  initChat() {
+    const $ = (id) => document.getElementById(id), keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '0', '-', '='];
+    const pick = $('chatPick'), btn = $('btnChat');
+    if (!pick || !btn) return;
+    pick.innerHTML = CHAT_LINES.map((t, i) => `<button data-chat="${i}"><span class="k">${keys[i]}</span>${t}</button>`).join('');
+    pick.addEventListener('pointerdown', (e) => {
+      const b = e.target.closest('[data-chat]');
+      e.preventDefault(); e.stopPropagation();
+      if (b) G.chatSend(+b.dataset.chat);
+    });
+    btn.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); this.toggleChat(); });
+    const hide = $('btnChatHide');
+    if (hide) hide.addEventListener('click', () => {
+      this.chatHidden = !this.chatHidden;
+      hide.textContent = this.chatHidden ? 'Show chat' : 'Hide chat';
+      $('chatLog').classList.toggle('hidden', this.chatHidden);
+      if (this.chatHidden) G.bubbles = G.bubbles.filter((b) => b.who === G.player);
+    });
+  },
+  toggleChat(on = !this.chatOpen) {
+    const pick = document.getElementById('chatPick');
+    if (!pick) return;
+    if (!G.online()) on = false;
+    this.chatOpen = on;
+    pick.classList.toggle('hidden', !on);
+    document.body.classList.toggle('chatting', on); // on phones the open panel sits where the log is
+    if (on) Input.releaseAll();
+  },
+  // the last few lines, newest at the bottom; they fade after a while
+  chatLine(name, text, mine) {
+    const log = document.getElementById('chatLog');
+    if (!log) return;
+    const el = document.createElement('div');
+    el.className = 'cl' + (mine ? ' me' : '');
+    const b = document.createElement('b'); b.textContent = name + ': ';
+    el.appendChild(b); el.appendChild(document.createTextNode(text));
+    log.appendChild(el);
+    while (log.children.length > 5) log.firstChild.remove();
+    setTimeout(() => el.classList.add('out'), 9000);
+    setTimeout(() => el.remove(), 9800);
   },
   toggleBuilds(on = !this.buildsOpen) {
     if (G.player && G.player.hunter) on = false;
@@ -206,7 +249,7 @@ const UI = {
     set('stam', p.stam, false);
     this.els.stam.classList.toggle('exh', p.exhausted);
     // the clock: time survived and the day; while it sleeps, how long until it wakes; reverse: time left to catch it
-    let ct = fmtTime(G.time), sub = `Day ${G.day}`;
+    let ct = fmtTime(G.time), sub = G.ladder ? 'Find the ladder' : `Day ${G.day} / ${RESCUE.day}`;
     if (bot) { ct = fmtTime(Math.max(0, HUNT.limit - G.time)); sub = p.stunT > 0 && G.time < HUNT.head ? `You wake in ${Math.ceil(p.stunT)}` : 'Catch it'; }
     else {
       let wake = Infinity;
@@ -214,10 +257,11 @@ const UI = {
       if (Tut.on && wake > 0) sub = 'It sleeps';
       else if (wake > 0 && wake < 3600 && !G.sleep) sub = `Wakes in ${Math.ceil(wake)}`;
       if (p.inCamp) sub = 'Safe camp';
+      if (G.sleep && G.sleep.wait) sub = 'In bed';
     }
     if (this.clockT !== ct || this.clockD !== sub) {
       this.clockT = ct; this.clockD = sub;
-      this.els.clock.innerHTML = `${ct}<span class="day${sub.startsWith('It') || sub.startsWith('Wakes') ? ' wake' : p.inCamp ? ' camp' : ''}">${sub}</span>`;
+      this.els.clock.innerHTML = `${ct}<span class="day${sub.startsWith('It') || sub.startsWith('Wakes') ? ' wake' : p.inCamp ? ' camp' : G.ladder ? ' sky' : ''}">${sub}</span>`;
     }
     // reverse: your buffs, counting down
     if (bot) {
@@ -231,7 +275,10 @@ const UI = {
       const tg = G.target;
       const m = G.nearestMonster(p.x, p.y);
       if (p.hunter) label = 'SMASH';
+      else if (G.downFriendNear(p.x, p.y)) label = 'REVIVE';
+      else if (G.ladder && dist(G.ladder.x, G.ladder.y, p.x, p.y) < 30) label = 'CLIMB';
       else if ((m && m.state !== 'dormant' && p.bashCd <= 0 && dist(p.x, p.y, m.x, m.y) < 48) || G.critters.some((c) => dist(c.x, c.y, p.x, p.y) < 40)) label = 'BASH';
+      else if (Net.settings.pvp === 'on' && G.online() && G.friendInFront(p)) label = 'HIT';
       else if (G.nearKeeper()) label = 'TRADE';
       else if (G.nearBed(tg)) label = 'SLEEP';
       else if (tg) {
@@ -259,7 +306,7 @@ const UI = {
     this.shopDirty = true;
     const costHTML = (b) => {
       if (b.fix) return p.W ? '<i class="ok">fix · reinforce</i>' : '<i class="no">needs a wrench</i>';
-      if (b.once && G.bed) return '<i class="ok">built</i>';
+      if (b.once && G.bed) return '<i class="ok">pack up</i>';
       return Object.entries(b.cost).map(([k, v]) => `<i class="${p.count(k) < v ? 'no' : ''}"><img src="${Tex.iconURL[k]}" alt="">${v}</i>`).join('');
     };
     this.slots.forEach((s, i) => {
@@ -270,7 +317,7 @@ const UI = {
       const done = b.once && !!G.bed;
       s.classList.toggle('done', done);
       s.querySelector('.c').innerHTML = b.fix ? (p.W ? '<i class="ok">fix</i>' : '') : costHTML(b);
-      s.title = b.fix ? (p.W ? `Fix wall: aim at one of your walls to fix it${p.W.rf ? ', or make a whole one stronger' : ''}` : 'Fix wall: find a wrench first') : done ? `${b.name}: you have one. It is on your map.` : `${b.name}: ${cost}`;
+      s.title = b.fix ? (p.W ? `Fix wall: aim at one of your walls to fix it${p.W.rf ? ', or make a whole one stronger' : ''}` : 'Fix wall: find a wrench first') : done ? `${b.name}: you have one (it is on your map). Aim at it and build to pack it up.` : `${b.name}: ${cost}`;
     });
     // the folded bar: the chosen build, its cost, and whether you can make it
     const b = BUILDS[p.sel];
@@ -278,7 +325,7 @@ const UI = {
     this.cur.querySelector('b').textContent = b.name;
     this.cur.querySelector('.c').innerHTML = costHTML(b);
     this.cur.classList.toggle('lock', !!(p.H.tier < b.req || (b.fix && !p.W)));
-    this.cur.title = Input.isTouch ? 'Tap to choose what to build' : 'Click or press Tab to choose what to build (Q / E, 1-9, 0, -, =, B, V, wheel)';
+    this.cur.title = Input.isTouch ? 'Tap to choose what to build' : 'Click or press Tab to choose what to build (Q / E, 1-9, 0, -, =, B, V, N, J, K, L, U, wheel)';
     // when you pick another build (keys, wheel), bring it into view; otherwise leave the row where you scrolled it
     const selEl = this.slots[p.sel], row = this.slotRow;
     if (selEl && p.sel !== this.lastSel && row.scrollWidth > row.clientWidth + 2) {
@@ -338,11 +385,11 @@ const UI = {
     g.setTransform(z, 0, 0, z, S / 2 - px * z, S / 2 - py * z);
     g.drawImage(G.mapCan, 0, 0);
     g.fillStyle = '#ffae40';
-    for (const t of G.torches) if (G.world.explored[Math.floor(t.y / TILE) * G.world.w + Math.floor(t.x / TILE)]) { const k = t.big ? 1 : 0.6; g.fillRect(t.x / TILE - k, t.y / TILE - k, k * 2, k * 2); }
+    for (const t of G.torches) if (G.world.explored[Math.floor(t.y / TILE) * G.world.w + Math.floor(t.x / TILE)]) { const k = t.kind === 'torch' ? 0.6 : 1; g.fillRect(t.x / TILE - k, t.y / TILE - k, k * 2, k * 2); }
     // your bells (flashing while they ring) and wards
     for (const pr of G.props) {
-      if (pr.kind === 'basin' || pr.kind === 'bed') continue;
-      g.fillStyle = pr.kind === 'ward' ? '#c8a8ff' : pr.ring > 0 && Math.sin(performance.now() / 70) > 0 ? '#fff2b0' : '#d8a830';
+      if (pr.kind === 'basin' || pr.kind === 'bed' || pr.kind === 'tar') continue;
+      g.fillStyle = pr.kind === 'ward' ? '#c8a8ff' : pr.kind === 'chime' ? '#e09a64' : pr.ring > 0 && Math.sin(performance.now() / 70) > 0 ? '#fff2b0' : '#d8a830';
       const k = pr.kind === 'bell' && pr.ring > 0 ? 1.6 : 0.8;
       g.fillRect(pr.x / TILE - k, pr.y / TILE - k, k * 2, k * 2);
     }
@@ -363,7 +410,18 @@ const UI = {
         g.save(); g.translate(pk.x / TILE, pk.y / TILE); g.rotate(Math.PI / 4); g.fillRect(-1, -1, 2, 2); g.restore();
       }
     }
+    // the rat skull sniffs out food and water lying near you
+    if (p.relics.has('ratskull')) {
+      const R = 30;
+      for (const pk of G.pickups) {
+        const it = ITEMS[pk.id];
+        if (it.kind !== 'use' || !(it.hunger > 0 || it.thirst > 0) || Math.abs(pk.x / TILE - px) > R || Math.abs(pk.y / TILE - py) > R) continue;
+        g.fillStyle = it.thirst > 0 && !(it.hunger > 0) ? '#7cc4ec' : '#9ad870';
+        g.fillRect(pk.x / TILE - 0.7, pk.y / TILE - 0.7, 1.4, 1.4);
+      }
+    }
     g.setTransform(1, 0, 0, 1, 0, 0);
+    if (G.ladder) this.drawBedMark(g, S, z, px, py, G.ladder, Tex.icon.ladder, '#e8f2ff', 'rgba(26,34,52,0.92)');
     if (G.camp) this.drawBedMark(g, S, z, px, py, G.camp, Tex.icon.b_torch, '#ffc060', 'rgba(44,26,8,0.92)');
     if (G.bed) this.drawBedMark(g, S, z, px, py);
     // reverse: you always know where the survivor is
@@ -391,9 +449,9 @@ const UI = {
       g.shadowBlur = 0; g.lineWidth = 1.5; g.strokeStyle = 'rgba(255,150,130,0.9)'; g.stroke();
       g.restore();
     }
-    // friends: blue dots, pinned to the edge when they are far away
+    // teammates: blue dots (grey while they are down), pinned to the edge when they are far away
     for (const f of Net.friendList()) {
-      if (!f.inGame) continue;
+      if (!f.inGame || f.player.escaped) continue;
       let fx = (f.player.x / TILE - px) * z, fy = (f.player.y / TILE - py) * z;
       const e2 = S / 2 - 6, off = Math.max(Math.abs(fx), Math.abs(fy)) > e2;
       if (off) { const k = e2 / Math.max(Math.abs(fx), Math.abs(fy)); fx *= k; fy *= k; }
@@ -420,7 +478,7 @@ const Tut = {
     { pc: 'Hold <b>F</b> or <b>right click</b> on rock to dig. Rock gives you stone, iron, coal and gold.', touch: 'Face a wall and hold <b>MINE</b> to dig. Rock gives you stone, iron, coal and gold.', done: (s, p) => p.stats.mined > s.mined0 },
     { pc: 'Keep your <b>health, food and water</b> up (top left). <b>R</b> eats, <b>T</b> drinks, <b>H</b> heals. Water in pools is safe to drink with <b>F</b>.', touch: 'Keep your <b>health, food and water</b> up (top left). Tap your items to eat, drink and heal. Hold MINE in a pool to drink.', ok: true },
     { pc: 'On your map, the <b>red circle</b> is the monster. The <b>fire</b> is the cave man\'s camp: it is safe there, but his fire dries you out fast.', touch: 'On your map, the <b>red circle</b> is the monster. The <b>fire</b> is the cave man\'s camp: it is safe there, but his fire dries you out fast.', ok: true },
-    { pc: 'It can smash anything you build, but walls slow it down. Find better tools deeper in, and <b>don\'t let it catch you</b>.', touch: 'It can smash anything you build, but walls slow it down. Find better tools deeper in, and <b>don\'t let it catch you</b>.', ok: true, last: true },
+    { pc: 'It can smash anything you build, but walls slow it down. Hold on until <b>day 7</b>: a rescue ladder drops down. Find it and climb out. <b>Don\'t let it catch you</b>.', touch: 'It can smash anything you build, but walls slow it down. Hold on until <b>day 7</b>: a rescue ladder drops down. Find it and climb out. <b>Don\'t let it catch you</b>.', ok: true, last: true },
   ],
   init() {
     this.el = document.getElementById('tut');

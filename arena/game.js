@@ -232,14 +232,15 @@ function fmtTime(s) {
 'use strict';
 // ---------- personal progress ----------
 // Everything the game remembers between visits lives in one JSON string under 'progress.v1':
-// the difficulty you last picked, whether you finished the tutorial, and your best time on
-// each difficulty. In IU Arena it is kept by IUArena.storage; anywhere else (GitHub Pages, a
+// the difficulty you last picked, whether you finished the tutorial, your best time on each
+// difficulty, your fastest escape up the rescue ladder on each, and your name for games together
+// (two numbers into the word lists NAME_A and NAME_B, never typed text). In IU Arena it is kept by IUArena.storage; anywhere else (GitHub Pages, a
 // local file) it goes to localStorage as before, and if even that is blocked, to memory.
 const SAVE_KEY = 'progress.v1';
 const SAVE_MODES = ['easy', 'medium', 'hard', 'extra', 'party', 'reverse'];
 
 const Save = {
-  data: { v: 1, mode: 'medium', tut: false, best: {} },
+  data: { v: 1, mode: 'medium', tut: false, best: {}, esc: {}, name: null },
   rev: 0, // the last revision IU Arena confirmed
   memory: new Map(),
   ready: null,
@@ -258,14 +259,21 @@ const Save = {
 
   // only keep what has the right version, type and range
   clean(o) {
-    const d = { v: 1, mode: 'medium', tut: false, best: {} };
+    const d = { v: 1, mode: 'medium', tut: false, best: {}, esc: {}, name: null };
     if (!o || typeof o !== 'object' || o.v !== 1) return null;
+    if (Array.isArray(o.name) && o.name.length === 2 && o.name.every((k) => Number.isInteger(k) && k >= 0 && k < 16)) d.name = [o.name[0], o.name[1]];
     if (SAVE_MODES.includes(o.mode)) d.mode = o.mode;
     d.tut = o.tut === true;
     if (o.best && typeof o.best === 'object') {
       for (const id of SAVE_MODES) {
         const t = o.best[id];
         if (typeof t === 'number' && isFinite(t) && t > 0 && t < 1e7) d.best[id] = Math.round(t * 100) / 100;
+      }
+    }
+    if (o.esc && typeof o.esc === 'object') {
+      for (const id of SAVE_MODES) {
+        const t = o.esc[id];
+        if (typeof t === 'number' && isFinite(t) && t > 0 && t < 1e7) d.esc[id] = Math.round(t * 100) / 100;
       }
     }
     return d;
@@ -314,13 +322,16 @@ const Save = {
 
   best(id) { return this.data.best[id] || 0; },
   setBest(id, t) { this.data.best[id] = Math.round(t * 100) / 100; this.commit(); },
+  escape(id) { return this.data.esc[id] || 0; },
+  setEscape(id, t) { this.data.esc[id] = Math.round(t * 100) / 100; this.commit(); },
+  setName(n) { this.data.name = n; this.commit(); },
   setMode(id) { if (SAVE_MODES.includes(id) && this.data.mode !== id) { this.data.mode = id; this.commit(); } },
   tutDone() { return this.data.tut; },
   setTutDone() { if (!this.data.tut) { this.data.tut = true; this.commit(); } },
   // a short summary of the progress, for checks
   summary() {
     const d = this.data;
-    return `${d.mode}|${d.tut ? 1 : 0}|` + SAVE_MODES.map((id) => (d.best[id] ? Math.round(d.best[id]) : 0)).join(',');
+    return `${d.mode}|${d.tut ? 1 : 0}|` + SAVE_MODES.map((id) => (d.best[id] ? Math.round(d.best[id]) : 0)).join(',') + '|' + SAVE_MODES.map((id) => (d.esc[id] ? Math.round(d.esc[id]) : 0)).join(',');
   },
 };
 Save.load();
@@ -332,15 +343,16 @@ const TILE = 32;
 const CAVE_SIZE = 300; // tiles per side (the first version was 150)
 const MONSTER_WAKE = 6; // seconds before the first monster wakes up
 const MONSTER_SIZE = 1.55; // how big the monster is drawn
-// Online co-op is switched off for now. Everything for it is still here (js/net.js):
-// set this to true to bring back the "Play with a friend" button.
-const MULTIPLAYER = false;
+// Playing together online ("Play together" on the menu, js/net.js). It works when the game is
+// opened in Claude; set this to false to hide the button again.
+const MULTIPLAYER = true;
 
 const T = {
   FLOOR: 0, WATER: 1, RUBBLE: 2,
   DIRT: 3, STONE: 4, GRANITE: 5, IRON: 6, CRYSTAL: 7, BEDROCK: 8, TIMBER: 9, CRATE: 10,
   W_WOOD: 11, W_STONE: 12, W_IRON: 13, W_CRYSTAL: 14,
   COAL: 15, GOLD: 16, OBSIDIAN: 17, W_OBSIDIAN: 18, DOOR: 19,
+  COPPER: 20, AMBER: 21, W_AMBER: 22,
 };
 
 // hp   = how much punishment the monster needs to break it
@@ -359,13 +371,17 @@ TD[T.COAL]      = { name: 'Coal seam', solid: true, hp: 650, mine: 80, tier: 1, 
 TD[T.GOLD]      = { name: 'Gold vein', solid: true, hp: 850, mine: 150, tier: 2, drop: { gold: [1, 1], stone: [0, 1] }, mat: 'metal', ore: true, map: '#9a7a22' };
 TD[T.OBSIDIAN]  = { name: 'Obsidian', solid: true, hp: 1400, mine: 230, tier: 3, drop: { obsidian: [1, 2] }, mat: 'crystal', ore: true, map: '#3a2550' };
 TD[T.BEDROCK]   = { name: 'Bedrock', solid: true, hp: Infinity, mine: Infinity, tier: 99, mat: 'stone', map: '#0c0b0b' };
-TD[T.TIMBER]    = { name: 'Old timber', solid: true, hp: 140, mine: 30, tier: 0, drop: { wood: [2, 3] }, mat: 'wood', map: '#4a3320' };
+TD[T.TIMBER]    = { name: 'Old timber', solid: true, hp: 140, mine: 30, tier: 0, drop: { wood: [2, 3], resin: [0, 1] }, mat: 'wood', map: '#4a3320' };
+TD[T.COPPER]    = { name: 'Copper vein', solid: true, hp: 700, mine: 100, tier: 1, drop: { copper: [1, 2], stone: [0, 1] }, mat: 'metal', ore: true, map: '#7a5a36' };
+TD[T.AMBER]     = { name: 'Amber vein', solid: true, hp: 900, mine: 160, tier: 2, drop: { amber: [1, 2] }, mat: 'crystal', ore: true, map: '#b07a1c' };
 TD[T.CRATE]     = { name: 'Supply crate', solid: true, hp: 40, mine: 18, tier: 0, drop: { wood: [1, 2] }, loot: true, mat: 'wood', onFloor: true, map: '#7a5530' };
 TD[T.W_WOOD]    = { name: 'Barricade', solid: true, hp: 130, mine: 25, tier: 0, drop: { wood: [1, 2] }, built: true, mat: 'wood', onFloor: true, clear: true, alpha: 0.8, map: '#9a6e3e' };
 TD[T.W_STONE]   = { name: 'Stone wall', solid: true, hp: 300, mine: 50, tier: 0, drop: { stone: [1, 2] }, built: true, mat: 'stone', onFloor: true, clear: true, alpha: 0.5, map: '#9a958e' };
 TD[T.W_IRON]    = { name: 'Iron wall', solid: true, hp: 600, mine: 90, tier: 1, drop: { iron: [1, 1] }, built: true, mat: 'metal', onFloor: true, clear: true, alpha: 0.5, map: '#a9b2ba' };
 TD[T.W_CRYSTAL] = { name: 'Crystal wall', solid: true, clear: true, hp: 1000, mine: 120, tier: 2, drop: { crystal: [1, 1] }, built: true, mat: 'crystal', glow: true, onFloor: true, map: '#79e6f2' };
 TD[T.W_OBSIDIAN] = { name: 'Obsidian wall', solid: true, clear: true, hp: 1700, mine: 150, tier: 2, drop: { obsidian: [1, 1] }, built: true, mat: 'crystal', onFloor: true, alpha: 0.72, map: '#8a6ab0' };
+// sticky: when it smashes through, the resin holds it for a moment
+TD[T.W_AMBER]   = { name: 'Amber wall', solid: true, clear: true, hp: 820, mine: 110, tier: 2, drop: { amber: [1, 1] }, built: true, mat: 'crystal', onFloor: true, alpha: 0.78, sticky: 2.6, map: '#e0a838' };
 // a door: you walk through it, the monster has to smash it
 TD[T.DOOR]      = { name: 'Door', solid: true, door: true, clear: true, hp: 420, mine: 40, tier: 0, drop: { wood: [1, 2] }, built: true, mat: 'wood', onFloor: true, alpha: 0.85, map: '#b08050' };
 
@@ -380,6 +396,9 @@ const ITEMS = {
   gold:    { name: 'Gold', kind: 'mat' },
   bone:    { name: 'Bone', kind: 'mat' },
   obsidian: { name: 'Obsidian', kind: 'mat' },
+  copper:  { name: 'Copper', kind: 'mat' },
+  amber:   { name: 'Amber', kind: 'mat' },
+  resin:   { name: 'Resin', kind: 'mat' },
   // rare: only for the bed
   silk:    { name: 'Cave silk', kind: 'mat', rare: true, desc: 'Rare. Spun by something in the deep webs. Used to make a bed.' },
   pelt:    { name: 'Old pelt', kind: 'mat', rare: true, desc: 'Rare. A fur left by someone who never got out. Used to make a bed.' },
@@ -389,19 +408,25 @@ const ITEMS = {
   beans:   { name: 'Canned beans', kind: 'use', hunger: 35, thirst: -4, key: 'R' },
   jerky:   { name: 'Jerky', kind: 'use', hunger: 25, thirst: -8, key: 'R' },
   glowcap: { name: 'Glowcap', kind: 'use', hunger: 12, thirst: 5, key: 'R' },
+  stew:    { name: 'Mushroom stew', kind: 'use', hunger: 45, thirst: 10, key: 'R' },
   bandage: { name: 'Bandage', kind: 'use', hp: 25, key: 'H' },
+  salve:   { name: 'Resin salve', kind: 'use', hp: 40, key: 'H' },
   medkit:  { name: 'Medkit', kind: 'use', hp: 60, key: 'H' },
   flare:   { name: 'Flare', kind: 'use', throw: true, key: 'G' },
   // hammers: hpMult makes your walls tougher, cd is time between builds, stun is the bash stun
   mallet:      { name: 'Wooden mallet', kind: 'hammer', tier: 0, hpMult: 1.0, cd: 0.6, stun: 0.8, desc: 'Builds barricades and stone walls' },
+  copperhammer: { name: 'Copper hammer', kind: 'hammer', tier: 1, hpMult: 1.2, cd: 0.32, stun: 1.0, desc: 'Builds very fast, unlocks iron walls' },
   stonehammer: { name: 'Stonebreaker', kind: 'hammer', tier: 1, hpMult: 1.35, cd: 0.48, stun: 1.2, desc: 'Walls 35% tougher, unlocks iron walls' },
   warhammer:   { name: 'Iron warhammer', kind: 'hammer', tier: 2, hpMult: 1.7, cd: 0.38, stun: 1.8, desc: 'Walls 70% tougher, unlocks crystal walls' },
+  amberhammer: { name: 'Amber hammer', kind: 'hammer', tier: 2, hpMult: 1.9, cd: 0.34, stun: 2.0, heal: 15, desc: 'Bashing it with this heals you, unlocks crystal and amber walls' },
   bonehammer:  { name: 'Bonecrusher', kind: 'hammer', tier: 1, hpMult: 1.25, cd: 0.45, stun: 3.2, desc: 'Bashes stun it for much longer' },
   obsidianmaul: { name: 'Obsidian maul', kind: 'hammer', tier: 3, hpMult: 2.1, cd: 0.3, stun: 2.4, quiet: true, desc: 'Unlocks obsidian walls, and building with it is quiet' },
   runehammer:  { name: 'Runic hammer', kind: 'hammer', tier: 3, hpMult: 2.4, cd: 0.28, stun: 2.6, desc: 'Walls built with it are nearly unbreakable' },
   titanhammer: { name: "Titan's hammer", kind: 'hammer', tier: 3, hpMult: 3.2, cd: 0.22, stun: 3.6, desc: 'Walls built with it are three times as tough' },
   // pickaxes: tier decides which rock you can dig, power is speed
   rustypick:   { name: 'Rusty pickaxe', kind: 'pick', tier: 1, power: 1.0, desc: 'Digs dirt and stone' },
+  copperpick:  { name: 'Copper pickaxe', kind: 'pick', tier: 1, power: 1.6, desc: 'Digs dirt, stone and copper fast' },
+  emberpick:   { name: 'Ember pick', kind: 'pick', tier: 3, power: 3.6, glow: true, desc: 'Digs anything but bedrock, and its glowing head lights the way' },
   ironpick:    { name: 'Iron pickaxe', kind: 'pick', tier: 2, power: 1.8, desc: 'Digs granite and iron veins' },
   goldpick:    { name: "Prospector's pick", kind: 'pick', tier: 2, power: 2.2, lucky: true, desc: 'Digs granite, and ore veins give extra ore' },
   crystalpick: { name: 'Crystal pickaxe', kind: 'pick', tier: 3, power: 3.0, desc: 'Digs anything but bedrock' },
@@ -423,24 +448,36 @@ const ITEMS = {
   idol:    { name: "Saint's idol", kind: 'relic', desc: 'Saves you from one deadly blow, then crumbles' },
   luckyclaw: { name: 'Lucky claw', kind: 'relic', desc: 'Crates hold more loot, and tools more often' },
   bandolier: { name: 'Flare bandolier', kind: 'relic', desc: 'Your flares burn twice as long' },
+  amberheart: { name: 'Amber heart', kind: 'relic', desc: 'Food and drink heal you a little too' },
+  owlfeather: { name: 'Owl feather', kind: 'relic', desc: 'Your beam of light is much wider' },
+  hushstone: { name: 'Hush stone', kind: 'relic', desc: 'Digging and building make half the noise' },
+  ratskull: { name: 'Rat skull', kind: 'relic', desc: 'Shows food and water near you on your map' },
+  // online relics: only found in a game with other players
+  rope:     { name: 'Lifeline rope', kind: 'relic', online: true, desc: 'You get teammates back up twice as fast, and with more health' },
+  hearth:   { name: 'Hearth stone', kind: 'relic', online: true, desc: 'You and teammates near you heal three times as fast' },
+  kinlamp:  { name: 'Kin lantern', kind: 'relic', online: true, desc: 'Your light and the light of teammates near you reach 30% further' },
+  soulbond: { name: 'Soul pendant', kind: 'relic', online: true, desc: 'Once, when you fall, you get back up by yourself' },
 };
 // weakest first: picking up a better one equips it (Z and X, or tapping them, switch between the ones you have)
-const HAMMER_ORDER = ['mallet', 'stonehammer', 'bonehammer', 'warhammer', 'obsidianmaul', 'runehammer', 'titanhammer'];
-const PICK_ORDER = ['rustypick', 'ironpick', 'goldpick', 'crystalpick', 'tunnelpick', 'wraithpick'];
+const HAMMER_ORDER = ['mallet', 'copperhammer', 'stonehammer', 'bonehammer', 'warhammer', 'amberhammer', 'obsidianmaul', 'runehammer', 'titanhammer'];
+const PICK_ORDER = ['rustypick', 'copperpick', 'ironpick', 'goldpick', 'crystalpick', 'emberpick', 'tunnelpick', 'wraithpick'];
 const WRENCH_ORDER = ['wrench', 'ironwrench', 'masterwrench'];
 // every tool and relic you can find, with how deep in the cave it usually lies (0 = start, 1 = the far end)
+// (the online relics come last and are only in games with other players)
 const UNIQUE_DEPTH = [
-  ['wrench', 0.06], ['stonehammer', 0.14], ['satchel', 0.24], ['ironwrench', 0.43], ['masterwrench', 0.84], ['bonehammer', 0.28], ['lung', 0.32], ['ironpick', 0.36], ['boots', 0.4],
-  ['canteen', 0.45], ['compass', 0.49], ['locket', 0.53], ['warhammer', 0.57], ['goldpick', 0.61], ['lamp', 0.64],
-  ['bandolier', 0.67], ['charm', 0.71], ['luckyclaw', 0.74], ['crystalpick', 0.78], ['obsidianmaul', 0.82], ['idol', 0.86],
+  ['wrench', 0.06], ['copperpick', 0.1], ['copperhammer', 0.12], ['stonehammer', 0.14], ['satchel', 0.24], ['ironwrench', 0.43], ['masterwrench', 0.84], ['hushstone', 0.26],
+  ['bonehammer', 0.28], ['lung', 0.32], ['ironpick', 0.36], ['ratskull', 0.38], ['boots', 0.4],
+  ['canteen', 0.45], ['compass', 0.49], ['owlfeather', 0.51], ['locket', 0.53], ['warhammer', 0.57], ['amberheart', 0.59], ['goldpick', 0.61], ['lamp', 0.64],
+  ['bandolier', 0.67], ['amberhammer', 0.69], ['charm', 0.71], ['luckyclaw', 0.74], ['crystalpick', 0.78], ['obsidianmaul', 0.82], ['idol', 0.86], ['emberpick', 0.87],
   ['runehammer', 0.89], ['tunnelpick', 0.92], ['wraithpick', 0.95], ['titanhammer', 0.98],
+  ['rope', 0.2], ['hearth', 0.35], ['kinlamp', 0.55], ['soulbond', 0.8],
 ];
 const UNIQUE_ORDER = UNIQUE_DEPTH.map((u) => u[0]);
 const CRATE_UNIQUE = 0.4; // chance a crate also holds a tool or relic you don't have
-const USE_ORDER = ['flask', 'energy', 'beans', 'jerky', 'glowcap', 'bandage', 'medkit', 'flare'];
+const USE_ORDER = ['flask', 'energy', 'beans', 'jerky', 'glowcap', 'stew', 'bandage', 'salve', 'medkit', 'flare'];
 
 // ---------- what you can build ----------
-// req = hammer tier needed. Keys 1-9, 0, -, =, B and V pick them. once = you can only ever have one.
+// req = hammer tier needed. Keys 1-9, 0, -, =, B, V, N, J, K, L and U pick them. once = each player can only have one.
 // fix = not a build: aim it at one of your walls to fix it with your wrench, or make a whole wall stronger
 const BUILDS = [
   { id: 'b_wood', name: 'Barricade', tile: T.W_WOOD, cost: { wood: 3 }, req: 0 },
@@ -448,18 +485,33 @@ const BUILDS = [
   { id: 'b_iron', name: 'Iron wall', tile: T.W_IRON, cost: { iron: 2, stone: 1 }, req: 1 },
   { id: 'b_crystal', name: 'Crystal wall', tile: T.W_CRYSTAL, cost: { crystal: 2 }, req: 2 },
   { id: 'b_obsidian', name: 'Obsidian wall', tile: T.W_OBSIDIAN, cost: { obsidian: 2 }, req: 3 },
+  { id: 'b_amber', name: 'Amber wall', tile: T.W_AMBER, cost: { amber: 2, resin: 1 }, req: 2, tip: 'When it smashes through amber, the resin holds it for a moment.' },
   { id: 'b_door', name: 'Door', tile: T.DOOR, cost: { wood: 3, iron: 1 }, req: 0, tip: 'You walk through it. It has to smash it.' },
   { id: 'b_torch', name: 'Torch', place: 'torch', cost: { wood: 1 }, req: 0 },
+  { id: 'b_lantern', name: 'Lantern', place: 'lantern', cost: { copper: 2, resin: 1 }, req: 0, tip: 'A bright copper lantern. It slows it down over a wider area than a torch.' },
   { id: 'b_brazier', name: 'Brazier', place: 'brazier', cost: { stone: 2, coal: 2 }, req: 0, tip: 'A big fire. It hates going near it.' },
+  { id: 'b_campfire', name: 'Campfire', place: 'campfire', cost: { wood: 4, stone: 2 }, req: 0, tip: 'Rest beside a campfire to heal faster.' },
   { id: 'b_trap', name: 'Spike trap', place: 'trap', cost: { iron: 1, wood: 1 }, req: 0 },
+  { id: 'b_tar', name: 'Tar pit', place: 'tar', cost: { resin: 3 }, req: 0, tip: 'Sticky resin: anything that walks through it is slowed right down, you too.' },
   { id: 'b_bell', name: 'Alarm bell', place: 'bell', cost: { gold: 1, wood: 1 }, req: 0, tip: 'Rings when it comes near.' },
+  { id: 'b_chime', name: 'Decoy chime', place: 'chime', cost: { copper: 1, bone: 2 }, req: 1, tip: 'It rings now and then and lures it away from you.' },
   { id: 'b_ward', name: 'Bone ward', place: 'ward', cost: { bone: 4, coal: 1 }, req: 1, tip: 'Shatters when it comes close and throws it back.' },
   { id: 'b_basin', name: 'Water basin', place: 'basin', cost: { stone: 4 }, req: 0, tip: 'Slowly fills with water to drink.' },
-  { id: 'b_bed', name: 'Bed', place: 'bed', cost: { pelt: 2, silk: 3 }, req: 0, once: true },
+  { id: 'b_bed', name: 'Bed', place: 'bed', cost: { pelt: 2, silk: 3 }, req: 0, once: true, tip: 'Build with the bed chosen while aiming at your bed to pack it up and move it.' },
   { id: 'b_fix', name: 'Fix wall', fix: true, cost: {}, req: 0 },
 ];
 // what it costs to reinforce a wall once with a good wrench (each time makes it 50% tougher)
-const REINFORCE = { [T.W_WOOD]: { wood: 2 }, [T.W_STONE]: { stone: 2 }, [T.W_IRON]: { iron: 1 }, [T.W_CRYSTAL]: { crystal: 1 }, [T.W_OBSIDIAN]: { obsidian: 1 }, [T.DOOR]: { iron: 1 } };
+const REINFORCE = { [T.W_WOOD]: { wood: 2 }, [T.W_STONE]: { stone: 2 }, [T.W_IRON]: { iron: 1 }, [T.W_CRYSTAL]: { crystal: 1 }, [T.W_OBSIDIAN]: { obsidian: 1 }, [T.W_AMBER]: { amber: 1 }, [T.DOOR]: { iron: 1 } };
+// lights you build (and the camp's): how far they shine, how close it has to be before they slow it, and how much
+const LIGHTS = {
+  torch:    { r: 210, slow: 115, k: 0.6 },
+  brazier:  { r: 320, slow: 170, k: 0.45 },
+  lantern:  { r: 280, slow: 150, k: 0.55 },
+  campfire: { r: 240, slow: 135, k: 0.5 },
+};
+const LIGHT_KINDS = ['torch', 'brazier', 'lantern', 'campfire'];
+// a bed takes this much smashing; a broken bed drops what it was made of
+const BED_HP = 260;
 
 // ---------- difficulty ----------
 // monsters = how many at the start, max = how many there can ever be, head = seconds before they wake,
@@ -496,30 +548,56 @@ const CAMP = { r: 4.6, hunger: 2.7, thirst: 2.9, hurt: 3 };
 const SHOP_STOCK = [
   ['flask', 2, 1, 1], ['beans', 2, 1, 1], ['jerky', 2, 1, 0.6], ['bandage', 2, 1, 0.7], ['medkit', 1, 2, 0.6], ['energy', 1, 1, 0.5],
   ['flare', 2, 1, 0.7], ['iron', 3, 1, 0.6], ['coal', 3, 1, 0.4], ['crystal', 2, 2, 0.4], ['obsidian', 2, 3, 0.35], ['silk', 1, 2, 0.6], ['pelt', 1, 2, 0.6],
+  ['stew', 1, 1, 0.5], ['salve', 1, 1, 0.5], ['copper', 3, 1, 0.5], ['resin', 3, 1, 0.5], ['amber', 2, 2, 0.35],
 ];
 // what the cave man may want: [item, how many, gold you get]; he asks for 3 of these at a time
-const SHOP_BUY = [['bone', 4, 1], ['crystal', 2, 1], ['coal', 5, 1], ['iron', 4, 1], ['stone', 12, 1], ['wood', 10, 1], ['obsidian', 2, 1]];
+const SHOP_BUY = [['bone', 4, 1], ['crystal', 2, 1], ['coal', 5, 1], ['iron', 4, 1], ['stone', 12, 1], ['wood', 10, 1], ['obsidian', 2, 1], ['copper', 5, 1], ['resin', 4, 1], ['amber', 2, 1]];
 // every 2 minutes of play he lays out new things to sell and wants different things
 const SHOP_EVERY = 120;
 const KEEPER_LINES = [
   'Gold. I trade for gold.', 'They all come to my fire. None of them ever leave.', 'It will not come in here. But do not stay long.',
   'Bones? Bring me bones.', 'I found these on the ones who did not make it.', 'The fire eats the air. Go, before it eats you.',
 ];
-const MATS = ['wood', 'stone', 'iron', 'crystal', 'coal', 'gold', 'bone', 'obsidian', 'silk', 'pelt'];
+const MATS = ['wood', 'stone', 'iron', 'crystal', 'coal', 'gold', 'copper', 'amber', 'resin', 'bone', 'obsidian', 'silk', 'pelt'];
 // sleeping in your bed: how long it lasts on screen, and what a night costs you
 const SLEEP = { dur: 5, hunger: 30, thirst: 35, need: 30, fast: 5 };
+// a day passes every dayLen seconds of play, or with a night's sleep. On day 7 (after 6 days) a rescue
+// ladder drops down somewhere in the caves: find it and hold USE on it to climb out
+const RESCUE = { day: 7, dayLen: 240, climb: 1.5 };
+
+// ---------- playing together online (see MULTIPLAYER) ----------
+const MP_MAX = 6; // players in one game
+// what the host can choose before the game starts
+const MP_SETTINGS = {
+  items: { label: 'When someone falls, their things', opts: [['keep', 'Stay with them'], ['drop', 'Drop on the ground'], ['give', 'Go to a teammate']] },
+  revive: { label: 'Getting back up', opts: [['team', 'Teammates help up'], ['bed', 'Teammates or own bed'], ['off', 'No getting up']] },
+  pvp: { label: 'Hitting each other', opts: [['off', 'Off'], ['on', 'On']] },
+};
+// reviving a teammate: hold USE beside them this long; they get up with this much health
+const REVIVE = { time: 3, hp: 35, ropeHp: 60, bedAfter: 15, bedHp: 50, selfAfter: 6, selfHp: 40 };
+// hitting another player with your hammer
+const PVP = { dmg: 10, perTier: 3, cd: 0.8, push: 260 };
+// Quick chat: only these lines can be sent, so nobody can type anything unkind.
+// Keys 1-9, 0, - and = send them while the chat is open (C or Enter opens it).
+const CHAT_LINES = ['Help!', 'Over here!', 'Run!', 'It is coming!', 'Follow me', 'Wait for me', 'I need food', 'I need water', 'I need healing', 'Found the ladder!', 'Thank you!', 'Good job!'];
+const CHAT = { gap: 1.5, burst: 6, burstT: 20, show: 4.5 };
+// player names are made from these words only (no typing): "Brave Mole", "Quiet Owl"...
+const NAME_A = ['Brave', 'Quiet', 'Swift', 'Lucky', 'Sleepy', 'Bold', 'Clever', 'Tiny', 'Mighty', 'Gentle', 'Jolly', 'Sneaky', 'Dusty', 'Calm', 'Happy', 'Shy'];
+const NAME_B = ['Mole', 'Bat', 'Badger', 'Fox', 'Owl', 'Newt', 'Beetle', 'Otter', 'Wolf', 'Hare', 'Lynx', 'Moth', 'Toad', 'Wren', 'Vole', 'Gecko'];
+const nameOf = (n) => (Array.isArray(n) && NAME_A[n[0]] && NAME_B[n[1]] ? NAME_A[n[0]] + ' ' + NAME_B[n[1]] : 'Player');
 
 // ---------- loot ----------
 // [item, weight, count or [min,max]]
 const LOOT_GROUND = [
   ['flask', 18, 1], ['beans', 9, 1], ['jerky', 10, 1], ['bandage', 9, 1], ['medkit', 3, 1],
   ['energy', 5, 1], ['flare', 7, 1], ['wood', 15, [2, 3]], ['stone', 8, [2, 3]], ['iron', 5, [1, 2]], ['crystal', 2, [1, 1]],
-  ['coal', 6, [1, 2]], ['bone', 7, [1, 3]], ['gold', 5, [1, 2]],
+  ['coal', 6, [1, 2]], ['bone', 7, [1, 3]], ['gold', 5, [1, 2]], ['copper', 6, [1, 2]], ['resin', 6, [1, 2]], ['stew', 3, 1], ['salve', 3, 1],
 ];
 const LOOT_CRATE = [
   ['flask', 16, 1], ['beans', 12, 1], ['jerky', 10, 1], ['bandage', 10, 1], ['medkit', 4, 1],
   ['energy', 6, 1], ['flare', 10, 1], ['wood', 10, [2, 4]], ['iron', 7, [1, 2]], ['crystal', 2, [1, 1]],
   ['coal', 6, [1, 3]], ['gold', 6, [1, 2]], ['bone', 4, [2, 3]], ['obsidian', 1, [1, 1]], ['silk', 2, [1, 1]], ['pelt', 1, [1, 1]],
+  ['copper', 6, [1, 3]], ['resin', 6, [1, 3]], ['amber', 2, [1, 1]], ['stew', 5, 1], ['salve', 5, 1],
 ];
 function rollLoot(table, rnd = Math.random) {
   let tot = 0;
@@ -539,7 +617,7 @@ function rollLoot(table, rnd = Math.random) {
 const WRITINGS = [
   'IT HEARS YOU RUN', "DON'T STOP MOVING", 'WALLS ONLY SLOW IT', 'IT HATES THE LIGHT', 'WE DUG TOO DEEP',
   'NO WAY OUT', 'IT LEARNS', 'BEHIND YOU', 'KEEP BUILDING', 'THE WATER IS SAFE TO DRINK', 'DAY 9. STILL HERE',
-  'TURN BACK', 'THROW FIRE TO FOOL IT', 'BONES KEEP IT AWAY', 'IT FEARS THE BIG FIRES', 'RING THE BELL', 'IT CAME THROUGH THE WALL', 'HE WAS RIGHT THERE', 'DIG', 'NEVER SLEEP IN THE OPEN', 'IT COMES WHILE YOU SLEEP', 'SILK IN THE WEBS', 'FOLLOW THE FIRELIGHT', 'THE OLD MAN WANTS GOLD', 'DONT STAY BY HIS FIRE', 'MEND YOUR WALLS',
+  'TURN BACK', 'THROW FIRE TO FOOL IT', 'BONES KEEP IT AWAY', 'IT FEARS THE BIG FIRES', 'RING THE BELL', 'IT CAME THROUGH THE WALL', 'HE WAS RIGHT THERE', 'DIG', 'NEVER SLEEP IN THE OPEN', 'IT COMES WHILE YOU SLEEP', 'SILK IN THE WEBS', 'FOLLOW THE FIRELIGHT', 'THE OLD MAN WANTS GOLD', 'DONT STAY BY HIS FIRE', 'MEND YOUR WALLS', 'HOLD ON 7 DAYS', 'THEY WILL SEND A LADDER', 'AMBER HOLDS IT',
 ];
 
 // ===== js/audio.js =====
@@ -958,7 +1036,8 @@ function buildTextures() {
   Tex.baseOf[T.GRANITE] = 'granite'; Tex.baseOf[T.CRYSTAL] = 'crystal'; Tex.baseOf[T.BEDROCK] = 'bedrock';
   Tex.baseOf[T.W_STONE] = Tex.baseOf[T.W_IRON] = 'floor'; // see-through: the floor shows under the translucent wall
   Tex.baseOf[T.W_OBSIDIAN] = Tex.baseOf[T.DOOR] = 'floor';
-  Tex.baseOf[T.COAL] = Tex.baseOf[T.GOLD] = 'stone'; Tex.baseOf[T.OBSIDIAN] = 'obsidian';
+  Tex.baseOf[T.COAL] = Tex.baseOf[T.GOLD] = Tex.baseOf[T.COPPER] = 'stone'; Tex.baseOf[T.OBSIDIAN] = 'obsidian';
+  Tex.baseOf[T.AMBER] = 'granite'; Tex.baseOf[T.W_AMBER] = 'floor';
 
   // per-tile detail overlays (transparent), 4 variants each
   const overlay = (seed, fn) => {
@@ -1057,6 +1136,32 @@ function buildTextures() {
       }
       specks(g, r, 18, ['rgba(220,200,255,0.5)', 'rgba(0,0,0,0.4)']);
     }],
+    [T.COPPER, (g, r) => {
+      cracks(g, r, 1, 0.4, 1);
+      // reddish nuggets, some gone green with age
+      const n = 5 + Math.floor(r() * 3);
+      for (let i = 0; i < n; i++) {
+        const x = 9 + r() * 46, y = 9 + r() * 46, rad = 2.2 + r() * 3.6, green = r() < 0.35;
+        g.fillStyle = 'rgba(0,0,0,0.4)'; g.beginPath(); g.arc(x + 1, y + 1.2, rad, 0, TAU); g.fill();
+        const gr = g.createRadialGradient(x - rad * 0.3, y - rad * 0.3, 0, x, y, rad);
+        if (green) { gr.addColorStop(0, '#9fe0c0'); gr.addColorStop(0.6, '#3f8a6a'); gr.addColorStop(1, '#1c3a2c'); }
+        else { gr.addColorStop(0, '#ffc89a'); gr.addColorStop(0.5, '#c06a38'); gr.addColorStop(1, '#5a2a12'); }
+        g.fillStyle = gr; g.beginPath(); g.arc(x, y, rad, 0, TAU); g.fill();
+      }
+    }],
+    [T.AMBER, (g, r) => {
+      cracks(g, r, 1, 0.4, 1);
+      // honey-coloured drops of old resin set in the rock
+      const n = 3 + Math.floor(r() * 3);
+      for (let i = 0; i < n; i++) {
+        const x = 10 + r() * 44, y = 10 + r() * 44, rx = 3.5 + r() * 5, ry = rx * (0.6 + r() * 0.3), rot = r() * 3;
+        g.fillStyle = 'rgba(0,0,0,0.45)'; g.beginPath(); g.ellipse(x + 1, y + 1.4, rx, ry, rot, 0, TAU); g.fill();
+        const gr = g.createRadialGradient(x - rx * 0.3, y - ry * 0.3, 0, x, y, rx);
+        gr.addColorStop(0, '#ffe6a0'); gr.addColorStop(0.5, '#e09a28'); gr.addColorStop(1, '#7a4208');
+        g.fillStyle = gr; g.beginPath(); g.ellipse(x, y, rx, ry, rot, 0, TAU); g.fill();
+        g.fillStyle = 'rgba(255,250,220,0.7)'; g.beginPath(); g.ellipse(x - rx * 0.35, y - ry * 0.35, rx * 0.25, ry * 0.18, rot, 0, TAU); g.fill();
+      }
+    }],
     [T.TIMBER, (g, r) => {
       g.fillStyle = 'rgba(0,0,0,0.5)'; g.fillRect(21, 0, 24, 64);
       woodPlank(g, 22, -1, 20, 66, r, [96, 66, 38]);
@@ -1068,7 +1173,7 @@ function buildTextures() {
 
   // ---- things that sit on the floor (drawn over a floor tile, transparent around) ----
   Tex.tiles[T.CRATE] = []; Tex.tiles[T.W_WOOD] = []; Tex.tiles[T.W_STONE] = []; Tex.tiles[T.W_IRON] = []; Tex.tiles[T.W_CRYSTAL] = [];
-  Tex.tiles[T.W_OBSIDIAN] = []; Tex.tiles[T.DOOR] = [];
+  Tex.tiles[T.W_OBSIDIAN] = []; Tex.tiles[T.DOOR] = []; Tex.tiles[T.W_AMBER] = [];
   for (let v = 0; v < VARIANTS; v++) {
     const r = makeRng(900 + v);
     // crate
@@ -1168,6 +1273,21 @@ function buildTextures() {
     g.strokeStyle = '#2a2a2c'; g.lineWidth = 2.2; g.beginPath(); g.arc(46, 32, 4, 0, TAU); g.stroke();
     g.strokeStyle = 'rgba(220,220,230,0.4)'; g.lineWidth = 0.8; g.beginPath(); g.arc(45.5, 31.5, 4, Math.PI, Math.PI * 1.6); g.stroke();
     Tex.tiles[T.DOOR].push(c);
+
+    // amber block: golden glass with old bubbles and a trapped beetle
+    c = mkCan(TEX); g = c.getContext('2d');
+    gr = g.createLinearGradient(0, 0, TEX, TEX);
+    gr.addColorStop(0, 'rgba(255,214,120,0.85)'); gr.addColorStop(0.5, 'rgba(214,138,30,0.75)'); gr.addColorStop(1, 'rgba(120,64,10,0.85)');
+    g.fillStyle = gr; g.beginPath(); g.roundRect(2, 2, 60, 60, 7); g.fill();
+    for (let i = 0; i < 7; i++) { const x = 8 + r() * 48, y = 8 + r() * 48, rad = 0.8 + r() * 2.2; g.strokeStyle = 'rgba(255,240,200,0.55)'; g.lineWidth = 0.7; g.beginPath(); g.arc(x, y, rad, 0, TAU); g.stroke(); }
+    g.save(); g.translate(30 + r() * 6, 32 + r() * 6); g.rotate(r() * TAU);
+    g.fillStyle = 'rgba(60,30,8,0.7)'; g.beginPath(); g.ellipse(0, 0, 4, 2.6, 0, 0, TAU); g.fill();
+    g.strokeStyle = 'rgba(60,30,8,0.6)'; g.lineWidth = 0.7;
+    for (const s of [-1, 1]) for (const k of [-2, 0, 2]) { g.beginPath(); g.moveTo(k, s * 2); g.lineTo(k + 1.5, s * 4.5); g.stroke(); }
+    g.restore();
+    g.strokeStyle = 'rgba(255,230,160,0.85)'; g.lineWidth = 2; g.beginPath(); g.roundRect(3, 3, 58, 58, 6); g.stroke();
+    g.fillStyle = 'rgba(255,255,240,0.32)'; g.beginPath(); g.moveTo(7, 7); g.lineTo(30, 7); g.lineTo(7, 30); g.fill();
+    Tex.tiles[T.W_AMBER].push(c);
   }
 
   // ---- overlays for depth ----
@@ -1421,6 +1541,10 @@ function buildIcons() {
     g.restore();
   });
   draw('ironpick', pickaxe('#c8d0d8', '#58626c'));
+  draw('copperpick', pickaxe('#e09a64', '#7a3e1c'));
+  draw('emberpick', pickaxe('#ff9a3c', '#6a1a08', '#ffd070'));
+  draw('copperhammer', hammer('#e0965c', '#6e3618'));
+  draw('amberhammer', hammer('#ffcc66', '#9a5a10', '#fff0b8'));
   draw('crystalpick', pickaxe('#aef4ff', '#1d7f94', '#7ff0ff'));
   draw('wraithpick', pickaxe('#e8e0d0', '#6e6658', '#ff6b5a'));
 
@@ -1485,6 +1609,31 @@ function buildIcons() {
     g.fillStyle = 'rgba(230,210,255,0.45)'; g.beginPath(); g.moveTo(22, 16); g.lineTo(40, 10); g.lineTo(30, 30); g.closePath(); g.fill();
     g.strokeStyle = 'rgba(200,170,255,0.5)'; g.lineWidth = 1; g.beginPath(); g.moveTo(30, 30); g.lineTo(42, 52); g.stroke();
   });
+  draw('copper', (g) => {
+    shadow(g);
+    g.fillStyle = grad(g, 12, 18, 50, 48, '#ffb888', '#7a3a18');
+    g.beginPath(); g.moveTo(12, 42); g.lineTo(20, 22); g.lineTo(36, 16); g.lineTo(52, 28); g.lineTo(46, 46); g.lineTo(26, 50); g.closePath(); g.fill();
+    noShadow(g);
+    g.fillStyle = 'rgba(110,200,160,0.75)'; g.beginPath(); g.arc(40, 40, 4, 0, TAU); g.arc(22, 38, 3, 0, TAU); g.fill();
+    g.fillStyle = 'rgba(255,240,220,0.5)'; g.beginPath(); g.moveTo(20, 22); g.lineTo(36, 16); g.lineTo(31, 26); g.closePath(); g.fill();
+  });
+  draw('amber', (g) => {
+    shadow(g);
+    g.fillStyle = grad(g, 14, 14, 50, 50, '#ffe29a', '#9a5408');
+    g.beginPath(); g.ellipse(32, 34, 18, 15, -0.4, 0, TAU); g.fill();
+    noShadow(g);
+    g.fillStyle = 'rgba(70,36,8,0.55)'; g.beginPath(); g.ellipse(34, 36, 4, 2.6, 0.6, 0, TAU); g.fill();
+    g.fillStyle = 'rgba(255,255,235,0.65)'; g.beginPath(); g.ellipse(25, 27, 6, 2.6, -0.6, 0, TAU); g.fill();
+  });
+  draw('resin', (g) => {
+    // a sticky dark-gold lump with a drip
+    shadow(g);
+    g.fillStyle = grad(g, 16, 14, 48, 54, '#d8902a', '#5a2c06');
+    g.beginPath(); g.moveTo(16, 40); g.quadraticCurveTo(14, 20, 32, 18); g.quadraticCurveTo(50, 18, 48, 38); g.quadraticCurveTo(46, 48, 38, 48);
+    g.quadraticCurveTo(36, 58, 32, 58); g.quadraticCurveTo(28, 58, 29, 48); g.quadraticCurveTo(18, 50, 16, 40); g.fill();
+    noShadow(g);
+    g.fillStyle = 'rgba(255,230,170,0.55)'; g.beginPath(); g.ellipse(26, 27, 5, 2.4, -0.5, 0, TAU); g.fill();
+  });
   draw('silk', (g) => {
     // a pale skein of thread
     shadow(g);
@@ -1545,6 +1694,27 @@ function buildIcons() {
     g.beginPath(); g.ellipse(32, 32, 18, 12, 0, Math.PI, 0); g.fill();
     noShadow(g);
     g.fillStyle = 'rgba(255,255,255,0.75)'; [[25, 26], [34, 23], [39, 28]].forEach(([x, y]) => { g.beginPath(); g.arc(x, y, 1.8, 0, TAU); g.fill(); });
+  });
+  draw('stew', (g) => {
+    // a dented tin bowl of mushroom stew, steaming
+    shadow(g);
+    g.fillStyle = grad(g, 0, 30, 0, 56, '#b8bec2', '#4a5054'); g.beginPath(); g.ellipse(32, 40, 22, 14, 0, 0, Math.PI); g.fill();
+    g.fillStyle = '#8a9094'; g.beginPath(); g.ellipse(32, 40, 22, 7, 0, 0, TAU); g.fill();
+    noShadow(g);
+    g.fillStyle = grad(g, 0, 34, 0, 46, '#b07a44', '#6a4020'); g.beginPath(); g.ellipse(32, 40, 18, 5, 0, 0, TAU); g.fill();
+    g.fillStyle = '#d8c8a8'; for (const [x, y] of [[26, 39], [36, 41], [31, 38]]) { g.beginPath(); g.ellipse(x, y, 3, 1.6, 0, 0, TAU); g.fill(); }
+    g.strokeStyle = 'rgba(230,230,230,0.45)'; g.lineWidth = 2;
+    for (const x of [24, 32, 40]) { g.beginPath(); g.moveTo(x, 30); g.quadraticCurveTo(x - 4, 22, x, 16); g.quadraticCurveTo(x + 4, 10, x, 6); g.stroke(); }
+  });
+  draw('salve', (g) => {
+    // a small round tin of golden ointment
+    shadow(g);
+    g.fillStyle = grad(g, 0, 26, 0, 52, '#c8ccd0', '#5a6064'); g.beginPath(); g.roundRect(12, 30, 40, 20, 6); g.fill();
+    g.fillStyle = '#9aa0a4'; g.beginPath(); g.ellipse(32, 30, 20, 7, 0, 0, TAU); g.fill();
+    noShadow(g);
+    g.fillStyle = grad(g, 0, 25, 0, 35, '#ffd880', '#b0700c'); g.beginPath(); g.ellipse(32, 30, 16, 5, 0, 0, TAU); g.fill();
+    g.fillStyle = 'rgba(255,255,230,0.7)'; g.beginPath(); g.ellipse(26, 29, 4, 1.4, 0, 0, TAU); g.fill();
+    g.fillStyle = '#3e8a46'; g.fillRect(28, 38, 8, 8); g.fillRect(24, 40, 16, 4);
   });
   draw('bandage', (g) => {
     shadow(g);
@@ -1658,6 +1828,92 @@ function buildIcons() {
     for (let i = -2; i <= 2; i++) { g.fillStyle = '#c8301e'; g.fillRect(i * 10 - 3, -14, 6, 16); g.fillStyle = '#3a2a22'; g.fillRect(i * 10 - 3, -16, 6, 3); }
     g.restore();
   });
+  draw('amberheart', (g) => {
+    shadow(g);
+    g.strokeStyle = '#6a5a48'; g.lineWidth = 1.5; g.beginPath(); g.moveTo(22, 6); g.lineTo(32, 18); g.lineTo(42, 6); g.stroke();
+    g.fillStyle = grad(g, 14, 18, 50, 56, '#ffd890', '#a05a08');
+    g.beginPath(); g.moveTo(32, 56); g.bezierCurveTo(10, 40, 14, 18, 32, 28); g.bezierCurveTo(50, 18, 54, 40, 32, 56); g.fill();
+    noShadow(g);
+    g.fillStyle = 'rgba(255,250,220,0.6)'; g.beginPath(); g.ellipse(24, 31, 4, 2.4, -0.6, 0, TAU); g.fill();
+    g.shadowColor = '#ffcc66'; g.shadowBlur = 10; g.fillStyle = 'rgba(255,210,120,0.6)'; g.beginPath(); g.arc(32, 40, 3, 0, TAU); g.fill();
+  });
+  draw('owlfeather', (g) => {
+    shadow(g);
+    g.save(); g.translate(32, 32); g.rotate(0.6);
+    g.fillStyle = grad(g, -10, 0, 10, 0, '#e8dcc4', '#7a6448');
+    g.beginPath(); g.moveTo(0, -26); g.quadraticCurveTo(13, -8, 4, 20); g.lineTo(-4, 20); g.quadraticCurveTo(-13, -8, 0, -26); g.fill();
+    noShadow(g);
+    g.strokeStyle = '#5a4630'; g.lineWidth = 1.4; g.beginPath(); g.moveTo(0, -24); g.lineTo(0, 28); g.stroke();
+    g.strokeStyle = 'rgba(70,52,34,0.55)'; g.lineWidth = 1.1;
+    for (let i = -3; i <= 3; i++) { g.beginPath(); g.moveTo(-8, i * 6 - 2); g.lineTo(8, i * 6 + 2); g.stroke(); }
+    g.restore();
+  });
+  draw('hushstone', (g) => {
+    shadow(g);
+    g.fillStyle = grad(g, 14, 16, 50, 52, '#8aa0b0', '#2c3a44'); g.beginPath(); g.ellipse(32, 36, 19, 15, 0.2, 0, TAU); g.fill();
+    noShadow(g);
+    // a carved finger to the lips
+    g.strokeStyle = 'rgba(220,235,245,0.75)'; g.lineWidth = 2.2;
+    g.beginPath(); g.moveTo(32, 26); g.lineTo(32, 46); g.stroke();
+    g.beginPath(); g.moveTo(24, 38); g.quadraticCurveTo(32, 43, 40, 38); g.stroke();
+  });
+  draw('ratskull', (g) => {
+    shadow(g);
+    g.fillStyle = grad(g, 0, 14, 0, 52, '#f0e6d0', '#8c8068');
+    g.beginPath(); g.moveTo(14, 30); g.quadraticCurveTo(16, 16, 34, 18); g.quadraticCurveTo(52, 22, 54, 38); g.lineTo(40, 48); g.quadraticCurveTo(22, 50, 14, 30); g.fill();
+    noShadow(g);
+    g.fillStyle = '#20160f'; g.beginPath(); g.ellipse(26, 30, 4, 3.2, 0, 0, TAU); g.fill();
+    g.fillStyle = '#e8dcc4'; g.beginPath(); g.moveTo(46, 42); g.lineTo(50, 52); g.lineTo(43, 46); g.closePath(); g.fill();
+    g.strokeStyle = 'rgba(70,56,40,0.6)'; g.lineWidth = 1; g.beginPath(); g.moveTo(34, 22); g.lineTo(40, 34); g.stroke();
+  });
+  // online relics
+  draw('rope', (g) => {
+    shadow(g);
+    g.strokeStyle = '#b08a58'; g.lineWidth = 5;
+    for (let i = 0; i < 3; i++) { g.beginPath(); g.ellipse(32, 34, 18 - i * 4, 14 - i * 3, 0.3, 0, TAU); g.stroke(); }
+    noShadow(g);
+    g.strokeStyle = 'rgba(70,46,20,0.6)'; g.lineWidth = 1;
+    for (let a = 0; a < TAU; a += 0.5) { g.beginPath(); g.moveTo(32 + Math.cos(a) * 16, 34 + Math.sin(a) * 12); g.lineTo(32 + Math.cos(a + 0.2) * 20, 34 + Math.sin(a + 0.2) * 15); g.stroke(); }
+    g.strokeStyle = '#b08a58'; g.lineWidth = 5; g.beginPath(); g.moveTo(46, 42); g.quadraticCurveTo(56, 52, 50, 60); g.stroke();
+  });
+  draw('hearth', (g) => {
+    shadow(g);
+    g.fillStyle = grad(g, 12, 18, 52, 54, '#a09890', '#3c3632'); g.beginPath(); g.ellipse(32, 38, 20, 16, 0, 0, TAU); g.fill();
+    noShadow(g);
+    g.shadowColor = '#ff9a40'; g.shadowBlur = 14;
+    g.fillStyle = '#ff8a30'; g.beginPath(); g.moveTo(32, 22); g.quadraticCurveTo(42, 34, 36, 44); g.lineTo(28, 44); g.quadraticCurveTo(22, 34, 32, 22); g.fill();
+    g.fillStyle = '#ffe08a'; g.beginPath(); g.moveTo(32, 30); g.quadraticCurveTo(36, 38, 34, 43); g.lineTo(30, 43); g.quadraticCurveTo(28, 38, 32, 30); g.fill();
+  });
+  draw('kinlamp', (g) => {
+    shadow(g);
+    for (const x of [22, 42]) {
+      g.fillStyle = '#3a3634'; g.fillRect(x - 7, 18, 14, 4); g.fillRect(x - 6, 44, 12, 5);
+      g.fillStyle = 'rgba(255,220,140,0.85)'; g.fillRect(x - 6, 22, 12, 22);
+      g.strokeStyle = '#3a3634'; g.lineWidth = 1.5; g.strokeRect(x - 6, 22, 12, 22);
+      g.beginPath(); g.arc(x, 15, 4, Math.PI, 0); g.stroke();
+    }
+    noShadow(g);
+    g.strokeStyle = '#b08a58'; g.lineWidth = 1.5; g.beginPath(); g.moveTo(22, 11); g.quadraticCurveTo(32, 4, 42, 11); g.stroke();
+    g.shadowColor = '#ffd070'; g.shadowBlur = 12; g.fillStyle = '#fff2c0'; for (const x of [22, 42]) { g.beginPath(); g.arc(x, 33, 3, 0, TAU); g.fill(); }
+  });
+  draw('soulbond', (g) => {
+    shadow(g);
+    g.strokeStyle = '#b8bcc4'; g.lineWidth = 1.4; g.beginPath(); g.moveTo(18, 6); g.quadraticCurveTo(32, 22, 46, 6); g.stroke();
+    // two halves of one stone pendant
+    g.fillStyle = grad(g, 14, 20, 50, 56, '#c8f0ff', '#3a6a9a');
+    g.beginPath(); g.moveTo(31, 22); g.lineTo(31, 56); g.quadraticCurveTo(14, 48, 16, 34); g.quadraticCurveTo(18, 22, 31, 22); g.fill();
+    g.beginPath(); g.moveTo(33, 22); g.lineTo(33, 56); g.quadraticCurveTo(50, 48, 48, 34); g.quadraticCurveTo(46, 22, 33, 22); g.fill();
+    noShadow(g);
+    g.shadowColor = '#bff0ff'; g.shadowBlur = 10; g.fillStyle = 'rgba(230,250,255,0.85)'; g.beginPath(); g.arc(32, 38, 3, 0, TAU); g.fill();
+  });
+  draw('ladder', (g) => {
+    shadow(g);
+    g.strokeStyle = '#c89a62'; g.lineWidth = 4;
+    g.beginPath(); g.moveTo(20, 58); g.lineTo(24, 6); g.moveTo(44, 58); g.lineTo(40, 6); g.stroke();
+    g.lineWidth = 3.4; for (let y = 50; y > 8; y -= 9) { const k = (58 - y) / 52; g.beginPath(); g.moveTo(20 + k * 4, y); g.lineTo(44 - k * 4, y); g.stroke(); }
+    noShadow(g);
+    g.fillStyle = 'rgba(235,245,255,0.8)'; g.beginPath(); g.arc(32, 6, 5, 0, TAU); g.fill();
+  });
   // build pieces
   const block = (t) => (g) => { shadow(g); g.drawImage(Tex.tiles[t][0], 10, 10, 44, 44); };
   draw('b_wood', (g) => { shadow(g); g.drawImage(Tex.tiles[T.W_WOOD][0], 8, 8, 48, 48); });
@@ -1666,6 +1922,47 @@ function buildIcons() {
   draw('b_crystal', block(T.W_CRYSTAL));
   draw('b_obsidian', block(T.W_OBSIDIAN));
   draw('b_door', block(T.DOOR));
+  draw('b_amber', block(T.W_AMBER));
+  draw('b_lantern', (g) => {
+    shadow(g);
+    g.fillStyle = '#4a3a2a'; g.fillRect(29, 34, 6, 26); g.fillRect(20, 56, 24, 4);
+    g.fillStyle = grad(g, 20, 0, 44, 0, '#e0965c', '#6e3618'); g.fillRect(21, 10, 22, 5); g.fillRect(22, 32, 20, 4);
+    noShadow(g);
+    g.shadowColor = '#ffd080'; g.shadowBlur = 16; g.fillStyle = 'rgba(255,226,150,0.95)'; g.fillRect(23, 15, 18, 17);
+    noShadow(g); g.strokeStyle = '#6e3618'; g.lineWidth = 2; g.strokeRect(23, 15, 18, 17); g.beginPath(); g.moveTo(32, 15); g.lineTo(32, 32); g.stroke();
+    g.beginPath(); g.arc(32, 8, 4, Math.PI, 0); g.stroke();
+  });
+  draw('b_campfire', (g) => {
+    shadow(g);
+    for (let i = 0; i < 7; i++) { const a = (i / 7) * TAU; g.fillStyle = i % 2 ? '#6e6a64' : '#8a847c'; g.beginPath(); g.ellipse(32 + Math.cos(a) * 18, 42 + Math.sin(a) * 9, 5, 3.6, 0, 0, TAU); g.fill(); }
+    g.save(); g.translate(32, 42);
+    for (const a of [-0.5, 0.5]) { g.save(); g.rotate(a); g.fillStyle = grad(g, 0, -3, 0, 3, '#8a5a30', '#3a2410'); g.fillRect(-15, -3, 30, 6); g.restore(); }
+    g.restore();
+    noShadow(g);
+    g.shadowColor = '#ffb040'; g.shadowBlur = 16;
+    g.fillStyle = '#ff7a20'; g.beginPath(); g.moveTo(32, 12); g.quadraticCurveTo(46, 28, 40, 40); g.lineTo(24, 40); g.quadraticCurveTo(18, 28, 32, 12); g.fill();
+    g.fillStyle = '#ffe08a'; g.beginPath(); g.moveTo(32, 22); g.quadraticCurveTo(38, 32, 35, 39); g.lineTo(29, 39); g.quadraticCurveTo(26, 32, 32, 22); g.fill();
+  });
+  draw('b_tar', (g) => {
+    shadow(g);
+    g.fillStyle = grad(g, 10, 18, 54, 50, '#6a3e12', '#1a0e04');
+    g.beginPath(); g.moveTo(10, 36); g.quadraticCurveTo(12, 20, 30, 22); g.quadraticCurveTo(52, 16, 54, 34); g.quadraticCurveTo(56, 50, 34, 48); g.quadraticCurveTo(12, 52, 10, 36); g.fill();
+    noShadow(g);
+    g.fillStyle = 'rgba(255,200,120,0.35)'; g.beginPath(); g.ellipse(26, 30, 8, 2.6, -0.2, 0, TAU); g.fill();
+    g.strokeStyle = 'rgba(255,190,110,0.35)'; g.lineWidth = 1; for (const [x, y, r] of [[40, 36, 3], [22, 40, 2]]) { g.beginPath(); g.arc(x, y, r, 0, TAU); g.stroke(); }
+  });
+  draw('b_chime', (g) => {
+    shadow(g);
+    g.fillStyle = '#5a3a1c'; g.fillRect(12, 8, 40, 4);
+    noShadow(g);
+    for (let i = 0; i < 4; i++) {
+      const x = 18 + i * 9, len = 22 + (i % 2) * 8 + i * 2;
+      g.strokeStyle = '#8a7a68'; g.lineWidth = 1; g.beginPath(); g.moveTo(x, 12); g.lineTo(x, 16); g.stroke();
+      g.fillStyle = i % 2 ? grad(g, x - 2, 0, x + 2, 0, '#e8d8bc', '#9a8a70') : grad(g, x - 2, 0, x + 2, 0, '#f0aa78', '#7a3e1c');
+      g.beginPath(); g.roundRect(x - 2.4, 16, 4.8, len, 2); g.fill();
+    }
+    g.fillStyle = '#c8a050'; g.beginPath(); g.arc(32, 52, 3, 0, TAU); g.fill();
+  });
   draw('b_brazier', (g) => {
     shadow(g);
     g.fillStyle = '#3a3634'; g.beginPath(); g.moveTo(22, 58); g.lineTo(26, 40); g.lineTo(38, 40); g.lineTo(42, 58); g.closePath(); g.fill();
@@ -2095,7 +2392,9 @@ function generateCave(seed, size = CAVE_SIZE) {
     let t = n < 0.4 ? T.DIRT : n > 0.6 ? T.GRANITE : T.STONE;
     const dSp = Math.hypot(x - spx, y - spy);
     if (dSp > 8 && nz.fbm(x * 0.15 + 900, y * 0.15 + 200, 2) > 0.72 && rng() < 0.65) t = T.COAL;
+    if (dSp > 10 && nz.fbm(x * 0.17 + 2100, y * 0.17 + 1300, 2) > 0.72 && rng() < 0.6) t = T.COPPER;
     if (dSp > 12 && nz.fbm(x * 0.16 + 300, y * 0.16 + 300, 2) > 0.7 && rng() < 0.6) t = T.IRON;
+    if (dSp > 45 && nz.fbm(x * 0.19 + 2700, y * 0.19 + 400, 2) > 0.75 && rng() < 0.55) t = T.AMBER;
     if (dSp > 38 && nz.fbm(x * 0.2 + 1200, y * 0.2 + 700, 2) > 0.74 && rng() < 0.55) t = T.GOLD;
     if (dSp > 30 && nz.fbm(x * 0.13 + 600, y * 0.13 + 50, 2) > 0.7 && rng() < 0.7) t = T.CRYSTAL;
     if (dSp > 65 && n > 0.52 && nz.fbm(x * 0.11 + 1500, y * 0.11 + 900, 2) > 0.66 && rng() < 0.75) t = T.OBSIDIAN;
@@ -2372,6 +2671,9 @@ class Player {
     this.swing = 0; this.swingTool = 'hammer';
     this.walk = 0; this.stepD = 0; this.invuln = 0; this.hurtT = 0; this.lastHurt = -99;
     this.buff = 0; this.alive = true; this.cause = '';
+    // online: reviving a teammate, hitting one, being down; and climbing the rescue ladder
+    this.reviveT = 0; this.hitCd = 0; this.downT = 0; this.selfRev = 0; this.killer = '';
+    this.escaped = false; this.climbT = 0;
     this.warned = {};
     this.stats = { built: 0, mined: 0, found: 0 };
   }
@@ -2424,6 +2726,7 @@ class Player {
     const starving = this.hunger <= 0 || this.thirst <= 0;
     let sp = this.sprinting ? 275 : 98;
     if (onWater) sp *= 0.62;
+    if (G.inTar(this.x, this.y)) sp *= 0.5;
     if (starving) sp *= 0.85;
     if (this.hp < 25) sp *= 0.92;
     sp *= M.pSpeed || 1;
@@ -2473,7 +2776,9 @@ class Player {
     if (this.hunger <= 0) { this.hp -= 1.2 * dt; if (this.hp <= 0) this.die(camp ? 'camp' : 'starved'); }
     if (this.thirst <= 0) { this.hp -= 1.5 * dt; if (this.hp <= 0) this.die(camp ? 'camp' : 'thirst'); }
     if (camp && this.hp <= 0) this.die('camp');
-    if (this.hunger > 50 && this.thirst > 50 && G.time - this.lastHurt > 5) this.hp = Math.min(100, this.hp + 0.6 * dt * (this.relics.has('locket') ? 2 : 1));
+    if (this.hunger > 50 && this.thirst > 50 && G.time - this.lastHurt > 5) this.hp = Math.min(100, this.hp + 0.6 * dt * (this.relics.has('locket') ? 2 : 1) * (G.hearthNear(this) ? 3 : 1));
+    // resting by a campfire you built heals you faster, as long as you are not starving
+    if (this.hunger > 25 && this.thirst > 25 && G.time - this.lastHurt > 2 && G.nearFire(this.x, this.y)) this.hp = Math.min(100, this.hp + 2.2 * dt);
     this.warn('hunger', this.hunger < 25, 'Your stomach is cramping. Eat something.');
     this.warn('thirst', this.thirst < 25, 'Your throat is dry. Find water.');
     this.warn('hp', this.hp < 30, 'You are badly hurt.');
@@ -2499,7 +2804,7 @@ class Player {
     } else this.walk = lerp(this.walk, Math.round(this.walk / Math.PI) * Math.PI, dt * 6);
 
     // ---- timers ----
-    this.buildCd -= dt; this.useCd -= dt; this.bashCd -= dt; this.drinkCd -= dt; this.failCd -= dt;
+    this.buildCd -= dt; this.useCd -= dt; this.bashCd -= dt; this.drinkCd -= dt; this.failCd -= dt; this.hitCd -= dt;
     this.invuln -= dt; this.hurtT -= dt;
     this.swing = Math.max(0, this.swing - dt * 3.6);
 
@@ -2507,7 +2812,7 @@ class Player {
     const tg = G.target;
     if (inp.buildHeld && this.buildCd <= 0 && tg) this.tryBuild(tg, inp.buildPressed);
     if (inp.useHeld && tg) this.use(dt, tg);
-    else { this.mineIdx = -1; this.mineProg = Math.max(0, this.mineProg - dt * 60); }
+    else { this.mineIdx = -1; this.mineProg = Math.max(0, this.mineProg - dt * 60); this.reviveT = 0; this.climbT = 0; this.reviving = null; }
   }
 
   // reverse mode: you are the monster, hunting the survivor (G.bot)
@@ -2589,7 +2894,11 @@ class Player {
     const { tx, ty } = tg;
     if (b.fix) return this.tryFix(tg, fresh);
     if (G.campMask && G.campMask[ty * w.w + tx]) return this.fail('The cave man won\'t let you build in his camp', fresh);
-    if (b.place === 'bed' && G.bed) return this.fail('You already have a bed. It is on your map.', fresh);
+    if (b.place === 'bed' && G.bed) {
+      // aim at your own bed with the bed chosen: pack it up to build it somewhere else
+      if (Math.floor(G.bed.x / TILE) === tx && Math.floor(G.bed.y / TILE) === ty) { if (fresh) G.packBed(); else this.buildCd = 0.3; return; }
+      return this.fail('You already have a bed (it is on your map). Aim at it with the bed chosen to pack it up.', fresh);
+    }
     if (this.H.tier < b.req) return this.fail(`${b.name} needs a stronger hammer`, fresh);
     if (!this.canAfford(b.cost)) return this.fail(`Not enough materials for a ${b.name.toLowerCase()}`, fresh);
     const t = w.get(tx, ty);
@@ -2606,21 +2915,21 @@ class Player {
       Sound.build(mat);
       G.fx.burst(10, () => ({ x: cx + rr(-14, 14), y: cy + rr(-14, 14), vx: rr(-30, 30), vy: rr(-30, 30), life: rr(0.6, 1.2), size: rr(3, 5), size2: rr(8, 12), col: '#7a6e62', alpha: 0.35, drag: 2.5 }));
       if (mat === 'metal' || mat === 'crystal') G.fx.burst(12, () => ({ x: cx + rr(-10, 10), y: cy + rr(-10, 10), vx: rr(-120, 120), vy: rr(-120, 120), life: rr(0.2, 0.5), size: 1.3, col: mat === 'metal' ? '#ffd27a' : '#9ff4ff', glow: true, shape: 'l', drag: 4 }));
-    } else if (b.place === 'torch') {
-      G.addTorch(cx, cy);
-      Sound.build('wood');
+    } else if (b.place === 'torch' || b.place === 'lantern') {
+      G.addTorch(cx, cy, b.place);
+      Sound.build(b.place === 'lantern' ? 'metal' : 'wood');
+      if (b.tip && !this.warned['tip_' + b.id]) { this.warned['tip_' + b.id] = true; G.toast(b.tip, ''); }
     } else {
       if (t === T.WATER) return this.fail(`Can't put a ${b.name.toLowerCase()} in water`, fresh);
-      if (b.place === 'brazier') { G.addTorch(cx, cy, true); Sound.build('stone'); Sound.flare(); }
+      if (b.place === 'brazier' || b.place === 'campfire') { G.addTorch(cx, cy, b.place); Sound.build('stone'); Sound.flare(); }
       else if (b.place === 'trap') { G.traps.push({ x: cx, y: cy, armed: true }); Net.edit('p', cx, cy); Sound.build('metal'); }
       else if (b.place === 'bed') {
-        G.bed = { kind: 'bed', x: cx, y: cy, seed: Math.random() * 10 };
-        G.props.push(G.bed);
+        G.placeBed(cx, cy);
         Sound.build('wood');
         G.toast(Input.isTouch ? 'Your bed is built and on your map. Tap it, or press USE beside it, to sleep.' : 'Your bed is built and on your map. Press F beside it to sleep.', 'gold');
       } else {
-        G.props.push({ kind: b.place, x: cx, y: cy, cd: 0, ring: 0, fill: 0, seed: Math.random() * 10 });
-        Sound.build(b.place === 'bell' ? 'metal' : b.place === 'ward' ? 'wood' : 'stone');
+        G.addProp(b.place, cx, cy);
+        Sound.build(b.place === 'bell' || b.place === 'chime' ? 'metal' : b.place === 'ward' ? 'wood' : b.place === 'tar' ? 'dirt' : 'stone');
         if (b.place === 'bell') Sound.bell(0.25, 0);
       }
       if (b.tip && !this.warned['tip_' + b.id]) { this.warned['tip_' + b.id] = true; G.toast(b.tip, ''); }
@@ -2630,7 +2939,7 @@ class Player {
     this.swing = 1; this.swingTool = 'hammer';
     this.stats.built++;
     G.shake = Math.max(G.shake, 1.5);
-    G.noise(cx, cy, this.H.quiet ? 4 : 12);
+    G.noise(cx, cy, (this.H.quiet ? 4 : 12) * (this.relics.has('hushstone') ? 0.5 : 1));
     this.face = Math.atan2(cy - this.y, cx - this.x);
   }
 
@@ -2667,6 +2976,22 @@ class Player {
 
   use(dt, tg) {
     const w = G.world;
+    // online: hold USE beside a teammate who is down to get them back up
+    const down = G.downFriendNear(this.x, this.y);
+    if (down) {
+      if (this.reviving !== down) { this.reviving = down; this.reviveT = 0; }
+      this.reviveT += dt * (this.relics.has('rope') ? 2 : 1);
+      this.face = Math.atan2(down.player.y - this.y, down.player.x - this.x);
+      if (this.reviveT >= REVIVE.time) { this.reviveT = 0; this.reviving = null; G.reviveFriend(down); }
+      return;
+    }
+    // the rescue ladder: hold USE on it to climb out
+    const L = G.ladder;
+    if (L && dist(L.x, L.y, this.x, this.y) < 30) {
+      this.climbT += dt; this.face = -Math.PI / 2;
+      if (this.climbT >= RESCUE.climb) G.escape();
+      return;
+    }
     // 0) squash a spider or bat that is on you
     for (const c of G.critters) {
       if (!c.dead && this.bashCd <= 0 && dist(this.x, this.y, c.x, c.y) < 40) { c.kill(); this.bashCd = 0.5; this.swing = 1; this.swingTool = 'hammer'; return; }
@@ -2675,6 +3000,7 @@ class Player {
     const m = G.nearestMonster(this.x, this.y);
     if (m && m.state !== 'dormant' && m.stunT <= 0 && this.bashCd <= 0 && dist(this.x, this.y, m.x, m.y) < 48) {
       m.stun(this.H.stun);
+      if (this.H.heal) { this.hp = Math.min(100, this.hp + this.H.heal); G.floats.add(this.x, this.y - 16, `+${this.H.heal} health`, '#ffd890'); }
       const a = Math.atan2(m.y - this.y, m.x - this.x);
       m.vx += Math.cos(a) * 240; m.vy += Math.sin(a) * 240;
       if (Net.role === 'guest') Net.edit('z', G.monsters.indexOf(m), this.H.stun, Math.round(Math.cos(a) * 240), Math.round(Math.sin(a) * 240));
@@ -2684,6 +3010,11 @@ class Player {
       G.toast(`You smash it with the ${this.H.name.toLowerCase()}!`, '');
       G.noise(this.x, this.y, 10);
       return;
+    }
+    // online, with hitting switched on: bonk a teammate in front of you with your hammer
+    if (this.hitCd <= 0 && Net.settings.pvp === 'on' && G.online()) {
+      const f = G.friendInFront(this);
+      if (f) { this.hitCd = PVP.cd; this.swing = 1; this.swingTool = 'hammer'; G.hitFriend(f); return; }
     }
     const { tx, ty } = tg;
     const t = w.get(tx, ty), d = TD[t];
@@ -2729,7 +3060,7 @@ class Player {
       G.fx.burst(5, () => ({ x: ex, y: ey, vx: Math.cos(toward) * rr(30, 110) + rr(-50, 50), vy: Math.sin(toward) * rr(30, 110) + rr(-50, 50), vz: rr(30, 90), g: 300, bounce: 0.3, life: rr(0.6, 1.2), size: rr(1.5, 3), col: col, shape: 's', vr: rr(-8, 8), drag: 1.5 }));
       G.fx.burst(3, () => ({ x: ex, y: ey, vx: rr(-20, 20), vy: rr(-20, 20), life: rr(0.6, 1.2), size: 3, size2: 10, col: '#776b5e', alpha: 0.3, drag: 2 }));
       if (d.mat === 'stone' || d.mat === 'metal' || d.mat === 'crystal') G.fx.burst(3, () => ({ x: ex, y: ey, vx: rr(-120, 120), vy: rr(-120, 120), life: rr(0.1, 0.3), size: 1, col: '#ffe9b0', glow: true, shape: 'l', drag: 4 }));
-      G.noise(cx, cy, P.silent ? 3 : 9);
+      G.noise(cx, cy, (P.silent ? 3 : 9) * (this.relics.has('hushstone') ? 0.5 : 1));
       G.shake = Math.max(G.shake, 0.8);
     }
     this.face = Math.atan2(cy - this.y, cx - this.x);
@@ -2761,18 +3092,21 @@ class Player {
     if (it.hunger) { this.hunger = clamp(this.hunger + it.hunger, 0, 100); parts.push(`+${it.hunger} food`); Sound.eat(); }
     if (it.thirst) { this.thirst = clamp(this.thirst + it.thirst, 0, 100); if (it.thirst > 0) { parts.push(`+${it.thirst} water`); Sound.drink(); } }
     if (it.stamina) { this.stam = 100; this.exhausted = false; this.buff = it.buff; parts.push('energy surge'); }
+    if ((it.hunger > 0 || it.thirst > 0) && this.relics.has('amberheart') && this.hp < 100) { this.hp = Math.min(100, this.hp + 6); parts.push('+6 health'); }
     G.floats.add(this.x, this.y - 16, parts.join(', '), '#e8dccb');
     G.ui.dirty = true;
   }
   quickUse(kind) {
-    const lists = { eat: ['glowcap', 'jerky', 'beans'], drink: ['flask', 'energy'], heal: [this.hp < 55 ? 'medkit' : 'bandage', 'bandage', 'medkit'], flare: ['flare'] };
+    const heal = this.hp < 40 ? ['medkit', 'salve', 'bandage'] : this.hp < 65 ? ['salve', 'bandage', 'medkit'] : ['bandage', 'salve', 'medkit'];
+    const lists = { eat: ['glowcap', 'jerky', 'beans', 'stew'], drink: ['flask', 'energy'], heal, flare: ['flare'] };
     for (const id of lists[kind]) if (this.count(id) > 0) return this.consume(id);
-    G.toast({ eat: 'No food', drink: 'Nothing to drink', heal: 'No bandages or medkits', flare: 'No flares' }[kind], 'warn');
+    G.toast({ eat: 'No food', drink: 'Nothing to drink', heal: 'No bandages, salve or medkits', flare: 'No flares' }[kind], 'warn');
     Sound.deny();
   }
 
-  hurt(dmg, sx, sy, cause) {
+  hurt(dmg, sx, sy, cause, by) {
     if (!this.alive || this.invuln > 0) return;
+    this.killer = by || '';
     if (G.sleep) G.wake(cause === 'monster' ? 'attack' : 'bite'); // woken by it
     // the saint's idol takes the killing blow instead of you, once
     if (this.hp - dmg <= 0 && this.relics.has('idol')) {
@@ -2801,9 +3135,34 @@ class Player {
   }
   die(cause) {
     if (!this.alive) return;
-    this.alive = false; this.hp = 0; this.cause = cause;
+    this.alive = false; this.hp = 0; this.cause = cause; this.vx = this.vy = 0; this.downT = 0;
     G.addDecal('stain', this.x, this.y, 40, Math.random() * TAU, 1);
-    G.gameOver();
+    // together online you are only down: teammates can get you back up
+    if (G.online()) G.fall(); else G.gameOver();
+  }
+  // everything but your tools and relics: what falls out of your pack when you go down
+  takeLoot() {
+    const out = {};
+    for (const k in this.inv) if (this.inv[k] > 0) { out[k] = this.inv[k]; this.inv[k] = 0; }
+    G.ui.dirty = true;
+    return out;
+  }
+
+  // a player who is down: lying on their side, the lamp out
+  drawDown(ctx) {
+    const suit = this.suit || ['#4d5a3e', '#2c3424', '#3b4630'];
+    ctx.save(); ctx.translate(this.x, this.y);
+    ctx.fillStyle = 'rgba(0,0,0,0.45)'; ctx.beginPath(); ctx.ellipse(1.5, 3, 13, 7, 0, 0, TAU); ctx.fill();
+    ctx.rotate(this.face + Math.PI / 2);
+    ctx.globalAlpha = 0.85;
+    ctx.fillStyle = suit[2]; ctx.beginPath(); ctx.ellipse(-6, 6, 4, 2.6, 0.6, 0, TAU); ctx.fill(); ctx.beginPath(); ctx.ellipse(6, -5, 4, 2.6, -0.4, 0, TAU); ctx.fill();
+    ctx.fillStyle = suit[1]; ctx.beginPath(); ctx.ellipse(0, 0, 9, 6.2, 0, 0, TAU); ctx.fill();
+    ctx.fillStyle = '#8a7a4a'; ctx.beginPath(); ctx.arc(10, 1, 4.6, 0, TAU); ctx.fill();
+    ctx.globalAlpha = 1;
+    ctx.restore();
+    // a slow pulse so teammates can find them
+    const a = 0.35 + Math.sin(G.time * 4) * 0.2;
+    ctx.strokeStyle = `rgba(160,210,255,${a})`; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(this.x, this.y, 18 + Math.sin(G.time * 4) * 2, 0, TAU); ctx.stroke();
   }
 
   draw(ctx) {
@@ -3015,7 +3374,8 @@ class Monster {
     sp *= 1 + this.crawl * 0.1; // scuttling on all fours
     sp *= G.mode.mSpeed || 1;
     if (w.tileAt(this.x, this.y) === T.WATER) sp *= 0.75;
-    for (const tc of G.torches) if (dist(tc.x, tc.y, this.x, this.y) < (tc.big ? 170 : 115)) { sp *= tc.big ? 0.45 : 0.6; break; }
+    for (const tc of G.torches) { const L = LIGHTS[tc.kind] || LIGHTS.torch; if (dist(tc.x, tc.y, this.x, this.y) < L.slow) { sp *= L.k; break; } }
+    if (G.inTar(this.x, this.y)) sp *= 0.35;
     this.speedNow = sp;
 
     // ---- steering ----
@@ -3097,7 +3457,7 @@ class Monster {
         G.shake = Math.max(G.shake, v.vol * 4);
         G.fx.burst(4, () => ({ x: cx + rr(-16, 16), y: cy + rr(-16, 16), vx: rr(-15, 15), vy: rr(-15, 15), life: 1.2, size: 4, size2: 12, col: '#6e6458', alpha: 0.3, drag: 2 }));
       }
-      if (w.hp[this.breaking] <= 0) G.breakTile(bx, by, 'monster');
+      if (w.hp[this.breaking] <= 0) G.breakTile(bx, by, 'monster', this);
       // smashing through does not count as giving up
       this.stateT -= dt; this.lastSeen += dt;
     } else this.lunge = damp(this.lunge, 0, 10, dt);
@@ -3132,6 +3492,12 @@ class Monster {
     for (let i = G.props.length - 1; i >= 0; i--) {
       const pr = G.props[i];
       if (pr.kind === 'ward' && dist(pr.x, pr.y, this.x, this.y) < 2.6 * TILE) G.burstWard(i, this);
+    }
+    // it wrecks any bed it comes across
+    for (const b of G.beds) {
+      if (dist(b.x, b.y, this.x, this.y) > this.r + 20) continue;
+      b.hp -= this.dps() * dt; b.hitT = 0.25;
+      if (b.hp <= 0) { G.breakBed(b, 'monster'); break; }
     }
 
     // ---- sounds ----
@@ -3451,7 +3817,7 @@ class Critter {
   }
   // a torch, brazier, flare or the camp close by: they won't stay near fire
   fire(x, y) {
-    for (const tc of G.torches) if (dist(tc.x, tc.y, x, y) < (tc.big ? 200 : 140)) return tc;
+    for (const tc of G.torches) if (dist(tc.x, tc.y, x, y) < (LIGHTS[tc.kind] || LIGHTS.torch).slow + 28) return tc;
     for (const f of G.flares) if (f.t < f.life && dist(f.x, f.y, x, y) < 220) return f;
     return null;
   }
@@ -3729,7 +4095,7 @@ const Input = {
       if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'Tab'].includes(e.code)) e.preventDefault();
       if (e.repeat) { K.add(e.code); return; }
       K.add(e.code);
-      const map = { KeyQ: 'prev', KeyE: 'next', KeyR: 'eat', KeyT: 'drink', KeyH: 'heal', KeyG: 'flare', KeyM: 'map', Escape: 'pause', KeyP: 'pause', KeyZ: 'toolH', KeyX: 'toolP', Digit0: 'sel9', Minus: 'sel10', Equal: 'sel11', KeyB: 'sel12', KeyV: 'sel13', Tab: 'builds' };
+      const map = { KeyQ: 'prev', KeyE: 'next', KeyR: 'eat', KeyT: 'drink', KeyH: 'heal', KeyG: 'flare', KeyM: 'map', Escape: 'pause', KeyP: 'pause', KeyZ: 'toolH', KeyX: 'toolP', Digit0: 'sel9', Minus: 'sel10', Equal: 'sel11', KeyB: 'sel12', KeyV: 'sel13', KeyN: 'sel14', KeyJ: 'sel15', KeyK: 'sel16', KeyL: 'sel17', KeyU: 'sel18', Tab: 'builds', KeyC: 'chat', Enter: 'chat' };
       if (map[e.code]) this.actions.push(map[e.code]);
       const d = /^Digit([1-9])$/.exec(e.code);
       if (d) this.actions.push('sel' + (d[1] - 1));
@@ -3906,7 +4272,7 @@ const UI = {
     this.mapCtx = this.els.map.getContext('2d');
 
     // hotbar: folded up it is one small button showing what you build; tap it (or Tab) to open every build
-    const keyName = (i) => (i < 9 ? String(i + 1) : ['0', '-', '=', 'B', 'V'][i - 9] || '');
+    const keyName = (i) => (i < 9 ? String(i + 1) : ['0', '-', '=', 'B', 'V', 'N', 'J', 'K', 'L', 'U'][i - 9] || '');
     this.els.hotbar.innerHTML = '<button class="cur" aria-label="Choose what to build" aria-expanded="false"><img alt=""><span class="ct"><b></b><span class="c"></span></span><span class="car">&#9650;</span></button>' +
       '<div class="pick hidden"><div class="slots">' + BUILDS.map((b, i) =>
       `<button class="hs" data-i="${i}" aria-label="${b.name}"><span class="k">${keyName(i)}</span><img src="${Tex.iconURL[b.id]}" alt=""><span class="c"></span></button>`).join('') + '</div>' +
@@ -3943,6 +4309,7 @@ const UI = {
     $('shopSell').addEventListener('click', (e) => { const b = e.target.closest('[data-sell]'); if (b) G.sell(+b.dataset.sell); });
     $('shopClose').addEventListener('click', () => this.closeShop());
     $('shopGoldIc').src = Tex.iconURL.gold;
+    this.initChat();
     setTimeout(() => this.els.keyHint.style.opacity = '0', 25000);
   },
   // The row scrolls itself rather than relying on the browser, because the game turns off
@@ -4003,6 +4370,48 @@ const UI = {
     this.showArrows = showArrows;
     row.addEventListener('scroll', showArrows, { passive: true });
     addEventListener('resize', showArrows);
+  },
+  // ---------- quick chat (online): a grid of set lines, nothing can be typed ----------
+  initChat() {
+    const $ = (id) => document.getElementById(id), keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '0', '-', '='];
+    const pick = $('chatPick'), btn = $('btnChat');
+    if (!pick || !btn) return;
+    pick.innerHTML = CHAT_LINES.map((t, i) => `<button data-chat="${i}"><span class="k">${keys[i]}</span>${t}</button>`).join('');
+    pick.addEventListener('pointerdown', (e) => {
+      const b = e.target.closest('[data-chat]');
+      e.preventDefault(); e.stopPropagation();
+      if (b) G.chatSend(+b.dataset.chat);
+    });
+    btn.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); this.toggleChat(); });
+    const hide = $('btnChatHide');
+    if (hide) hide.addEventListener('click', () => {
+      this.chatHidden = !this.chatHidden;
+      hide.textContent = this.chatHidden ? 'Show chat' : 'Hide chat';
+      $('chatLog').classList.toggle('hidden', this.chatHidden);
+      if (this.chatHidden) G.bubbles = G.bubbles.filter((b) => b.who === G.player);
+    });
+  },
+  toggleChat(on = !this.chatOpen) {
+    const pick = document.getElementById('chatPick');
+    if (!pick) return;
+    if (!G.online()) on = false;
+    this.chatOpen = on;
+    pick.classList.toggle('hidden', !on);
+    document.body.classList.toggle('chatting', on); // on phones the open panel sits where the log is
+    if (on) Input.releaseAll();
+  },
+  // the last few lines, newest at the bottom; they fade after a while
+  chatLine(name, text, mine) {
+    const log = document.getElementById('chatLog');
+    if (!log) return;
+    const el = document.createElement('div');
+    el.className = 'cl' + (mine ? ' me' : '');
+    const b = document.createElement('b'); b.textContent = name + ': ';
+    el.appendChild(b); el.appendChild(document.createTextNode(text));
+    log.appendChild(el);
+    while (log.children.length > 5) log.firstChild.remove();
+    setTimeout(() => el.classList.add('out'), 9000);
+    setTimeout(() => el.remove(), 9800);
   },
   toggleBuilds(on = !this.buildsOpen) {
     if (G.player && G.player.hunter) on = false;
@@ -4096,7 +4505,7 @@ const UI = {
     set('stam', p.stam, false);
     this.els.stam.classList.toggle('exh', p.exhausted);
     // the clock: time survived and the day; while it sleeps, how long until it wakes; reverse: time left to catch it
-    let ct = fmtTime(G.time), sub = `Day ${G.day}`;
+    let ct = fmtTime(G.time), sub = G.ladder ? 'Find the ladder' : `Day ${G.day} / ${RESCUE.day}`;
     if (bot) { ct = fmtTime(Math.max(0, HUNT.limit - G.time)); sub = p.stunT > 0 && G.time < HUNT.head ? `You wake in ${Math.ceil(p.stunT)}` : 'Catch it'; }
     else {
       let wake = Infinity;
@@ -4104,10 +4513,11 @@ const UI = {
       if (Tut.on && wake > 0) sub = 'It sleeps';
       else if (wake > 0 && wake < 3600 && !G.sleep) sub = `Wakes in ${Math.ceil(wake)}`;
       if (p.inCamp) sub = 'Safe camp';
+      if (G.sleep && G.sleep.wait) sub = 'In bed';
     }
     if (this.clockT !== ct || this.clockD !== sub) {
       this.clockT = ct; this.clockD = sub;
-      this.els.clock.innerHTML = `${ct}<span class="day${sub.startsWith('It') || sub.startsWith('Wakes') ? ' wake' : p.inCamp ? ' camp' : ''}">${sub}</span>`;
+      this.els.clock.innerHTML = `${ct}<span class="day${sub.startsWith('It') || sub.startsWith('Wakes') ? ' wake' : p.inCamp ? ' camp' : G.ladder ? ' sky' : ''}">${sub}</span>`;
     }
     // reverse: your buffs, counting down
     if (bot) {
@@ -4121,7 +4531,10 @@ const UI = {
       const tg = G.target;
       const m = G.nearestMonster(p.x, p.y);
       if (p.hunter) label = 'SMASH';
+      else if (G.downFriendNear(p.x, p.y)) label = 'REVIVE';
+      else if (G.ladder && dist(G.ladder.x, G.ladder.y, p.x, p.y) < 30) label = 'CLIMB';
       else if ((m && m.state !== 'dormant' && p.bashCd <= 0 && dist(p.x, p.y, m.x, m.y) < 48) || G.critters.some((c) => dist(c.x, c.y, p.x, p.y) < 40)) label = 'BASH';
+      else if (Net.settings.pvp === 'on' && G.online() && G.friendInFront(p)) label = 'HIT';
       else if (G.nearKeeper()) label = 'TRADE';
       else if (G.nearBed(tg)) label = 'SLEEP';
       else if (tg) {
@@ -4149,7 +4562,7 @@ const UI = {
     this.shopDirty = true;
     const costHTML = (b) => {
       if (b.fix) return p.W ? '<i class="ok">fix · reinforce</i>' : '<i class="no">needs a wrench</i>';
-      if (b.once && G.bed) return '<i class="ok">built</i>';
+      if (b.once && G.bed) return '<i class="ok">pack up</i>';
       return Object.entries(b.cost).map(([k, v]) => `<i class="${p.count(k) < v ? 'no' : ''}"><img src="${Tex.iconURL[k]}" alt="">${v}</i>`).join('');
     };
     this.slots.forEach((s, i) => {
@@ -4160,7 +4573,7 @@ const UI = {
       const done = b.once && !!G.bed;
       s.classList.toggle('done', done);
       s.querySelector('.c').innerHTML = b.fix ? (p.W ? '<i class="ok">fix</i>' : '') : costHTML(b);
-      s.title = b.fix ? (p.W ? `Fix wall: aim at one of your walls to fix it${p.W.rf ? ', or make a whole one stronger' : ''}` : 'Fix wall: find a wrench first') : done ? `${b.name}: you have one. It is on your map.` : `${b.name}: ${cost}`;
+      s.title = b.fix ? (p.W ? `Fix wall: aim at one of your walls to fix it${p.W.rf ? ', or make a whole one stronger' : ''}` : 'Fix wall: find a wrench first') : done ? `${b.name}: you have one (it is on your map). Aim at it and build to pack it up.` : `${b.name}: ${cost}`;
     });
     // the folded bar: the chosen build, its cost, and whether you can make it
     const b = BUILDS[p.sel];
@@ -4168,7 +4581,7 @@ const UI = {
     this.cur.querySelector('b').textContent = b.name;
     this.cur.querySelector('.c').innerHTML = costHTML(b);
     this.cur.classList.toggle('lock', !!(p.H.tier < b.req || (b.fix && !p.W)));
-    this.cur.title = Input.isTouch ? 'Tap to choose what to build' : 'Click or press Tab to choose what to build (Q / E, 1-9, 0, -, =, B, V, wheel)';
+    this.cur.title = Input.isTouch ? 'Tap to choose what to build' : 'Click or press Tab to choose what to build (Q / E, 1-9, 0, -, =, B, V, N, J, K, L, U, wheel)';
     // when you pick another build (keys, wheel), bring it into view; otherwise leave the row where you scrolled it
     const selEl = this.slots[p.sel], row = this.slotRow;
     if (selEl && p.sel !== this.lastSel && row.scrollWidth > row.clientWidth + 2) {
@@ -4228,11 +4641,11 @@ const UI = {
     g.setTransform(z, 0, 0, z, S / 2 - px * z, S / 2 - py * z);
     g.drawImage(G.mapCan, 0, 0);
     g.fillStyle = '#ffae40';
-    for (const t of G.torches) if (G.world.explored[Math.floor(t.y / TILE) * G.world.w + Math.floor(t.x / TILE)]) { const k = t.big ? 1 : 0.6; g.fillRect(t.x / TILE - k, t.y / TILE - k, k * 2, k * 2); }
+    for (const t of G.torches) if (G.world.explored[Math.floor(t.y / TILE) * G.world.w + Math.floor(t.x / TILE)]) { const k = t.kind === 'torch' ? 0.6 : 1; g.fillRect(t.x / TILE - k, t.y / TILE - k, k * 2, k * 2); }
     // your bells (flashing while they ring) and wards
     for (const pr of G.props) {
-      if (pr.kind === 'basin' || pr.kind === 'bed') continue;
-      g.fillStyle = pr.kind === 'ward' ? '#c8a8ff' : pr.ring > 0 && Math.sin(performance.now() / 70) > 0 ? '#fff2b0' : '#d8a830';
+      if (pr.kind === 'basin' || pr.kind === 'bed' || pr.kind === 'tar') continue;
+      g.fillStyle = pr.kind === 'ward' ? '#c8a8ff' : pr.kind === 'chime' ? '#e09a64' : pr.ring > 0 && Math.sin(performance.now() / 70) > 0 ? '#fff2b0' : '#d8a830';
       const k = pr.kind === 'bell' && pr.ring > 0 ? 1.6 : 0.8;
       g.fillRect(pr.x / TILE - k, pr.y / TILE - k, k * 2, k * 2);
     }
@@ -4253,7 +4666,18 @@ const UI = {
         g.save(); g.translate(pk.x / TILE, pk.y / TILE); g.rotate(Math.PI / 4); g.fillRect(-1, -1, 2, 2); g.restore();
       }
     }
+    // the rat skull sniffs out food and water lying near you
+    if (p.relics.has('ratskull')) {
+      const R = 30;
+      for (const pk of G.pickups) {
+        const it = ITEMS[pk.id];
+        if (it.kind !== 'use' || !(it.hunger > 0 || it.thirst > 0) || Math.abs(pk.x / TILE - px) > R || Math.abs(pk.y / TILE - py) > R) continue;
+        g.fillStyle = it.thirst > 0 && !(it.hunger > 0) ? '#7cc4ec' : '#9ad870';
+        g.fillRect(pk.x / TILE - 0.7, pk.y / TILE - 0.7, 1.4, 1.4);
+      }
+    }
     g.setTransform(1, 0, 0, 1, 0, 0);
+    if (G.ladder) this.drawBedMark(g, S, z, px, py, G.ladder, Tex.icon.ladder, '#e8f2ff', 'rgba(26,34,52,0.92)');
     if (G.camp) this.drawBedMark(g, S, z, px, py, G.camp, Tex.icon.b_torch, '#ffc060', 'rgba(44,26,8,0.92)');
     if (G.bed) this.drawBedMark(g, S, z, px, py);
     // reverse: you always know where the survivor is
@@ -4281,9 +4705,9 @@ const UI = {
       g.shadowBlur = 0; g.lineWidth = 1.5; g.strokeStyle = 'rgba(255,150,130,0.9)'; g.stroke();
       g.restore();
     }
-    // friends: blue dots, pinned to the edge when they are far away
+    // teammates: blue dots (grey while they are down), pinned to the edge when they are far away
     for (const f of Net.friendList()) {
-      if (!f.inGame) continue;
+      if (!f.inGame || f.player.escaped) continue;
       let fx = (f.player.x / TILE - px) * z, fy = (f.player.y / TILE - py) * z;
       const e2 = S / 2 - 6, off = Math.max(Math.abs(fx), Math.abs(fy)) > e2;
       if (off) { const k = e2 / Math.max(Math.abs(fx), Math.abs(fy)); fx *= k; fy *= k; }
@@ -4310,7 +4734,7 @@ const Tut = {
     { pc: 'Hold <b>F</b> or <b>right click</b> on rock to dig. Rock gives you stone, iron, coal and gold.', touch: 'Face a wall and hold <b>MINE</b> to dig. Rock gives you stone, iron, coal and gold.', done: (s, p) => p.stats.mined > s.mined0 },
     { pc: 'Keep your <b>health, food and water</b> up (top left). <b>R</b> eats, <b>T</b> drinks, <b>H</b> heals. Water in pools is safe to drink with <b>F</b>.', touch: 'Keep your <b>health, food and water</b> up (top left). Tap your items to eat, drink and heal. Hold MINE in a pool to drink.', ok: true },
     { pc: 'On your map, the <b>red circle</b> is the monster. The <b>fire</b> is the cave man\'s camp: it is safe there, but his fire dries you out fast.', touch: 'On your map, the <b>red circle</b> is the monster. The <b>fire</b> is the cave man\'s camp: it is safe there, but his fire dries you out fast.', ok: true },
-    { pc: 'It can smash anything you build, but walls slow it down. Find better tools deeper in, and <b>don\'t let it catch you</b>.', touch: 'It can smash anything you build, but walls slow it down. Find better tools deeper in, and <b>don\'t let it catch you</b>.', ok: true, last: true },
+    { pc: 'It can smash anything you build, but walls slow it down. Hold on until <b>day 7</b>: a rescue ladder drops down. Find it and climb out. <b>Don\'t let it catch you</b>.', touch: 'It can smash anything you build, but walls slow it down. Hold on until <b>day 7</b>: a rescue ladder drops down. Find it and climb out. <b>Don\'t let it catch you</b>.', ok: true, last: true },
   ],
   init() {
     this.el = document.getElementById('tut');
@@ -4361,13 +4785,17 @@ const Tut = {
 'use strict';
 // ---------- multiplayer: play together with a code ----------
 // Built on the page's "room" from Claude. Players can be anywhere, they only need to be online:
-// the room connects everyone who has this game open, and a code puts two (or more) of them
-// in their own named room. Each player shares their state as their "presence", about 15 times
-// a second: where they are, and everything they changed in the cave. The host's game runs the
-// monsters and the friends' games show them.
+// the room connects everyone who has this game open, and a code puts up to MP_MAX of them in
+// their own named room. Each player shares their state as their "presence", about 15 times a
+// second: where they are, and everything they changed in the cave. The host's game runs the
+// monsters and the days, and the others' games show them. If the host leaves, the player with
+// the smallest id takes over.
+// Nothing a player types ever reaches the others: names are made from the word lists in
+// data.js and chat is the set lines in CHAT_LINES, sent as numbers.
 const MONSTER_STATES = ['dormant', 'roam', 'search', 'hunt', 'distracted', 'stare'];
 const CODE_CHARS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
-const SUITS = [['#3e4f5a', '#232d33', '#304049'], ['#5a3e4c', '#33232b', '#4a3040'], ['#5a553e', '#333023', '#4a4630']];
+const SUITS = [['#3e4f5a', '#232d33', '#304049'], ['#5a3e4c', '#33232b', '#4a3040'], ['#5a553e', '#333023', '#4a4630'], ['#3e5a48', '#23332a', '#304a3a'], ['#5a4a3e', '#332a23', '#4a3c30'], ['#4a3e5a', '#2a2333', '#3c304a']];
+const SETTING_KEYS = Object.keys(MP_SETTINGS);
 
 const Net = {
   role: null, // null when playing alone, 'host' or 'guest'
@@ -4377,6 +4805,20 @@ const Net = {
   edits: [], seq: 0, applying: false,
   noiseSeq: 0, noise: null,
   sendT: 0, unsub: [],
+  settings: { items: 'drop', revive: 'team', pvp: 'off' }, // the host's choices (see MP_SETTINGS)
+  pl: null, // the host: who is in the game it started
+  chat: null, chatSeq: 0, // my last chat line: [number, line]
+  // my name, as two numbers into NAME_A and NAME_B
+  nm() { const n = Save.data.name; return Array.isArray(n) ? n : [0, 0]; },
+  name() { return nameOf(this.nm()); },
+  say(i) { this.chat = [++this.chatSeq, i]; this.send(); },
+  // only take choices that exist
+  adopt(st) {
+    if (!st || typeof st !== 'object') return;
+    let changed = false;
+    for (const k of SETTING_KEYS) if (MP_SETTINGS[k].opts.some((o) => o[0] === st[k]) && this.settings[k] !== st[k]) { this.settings[k] = st[k]; changed = true; }
+    if (changed) MP.refresh();
+  },
 
   // ---- connecting ----
   async connect() {
@@ -4392,7 +4834,7 @@ const Net = {
     await this.leave(true);
     const room = await api.join('rob-' + code.toLowerCase());
     this.room = room; this.code = code; this.role = role; this.phase = 'lobby';
-    this.friends.clear(); this.edits = [];
+    this.friends.clear(); this.edits = []; this.pl = null; this.full = false;
     this.unsub.push(room.onPeers((c) => this.onPeers(c), (e) => this.lost(e)));
     this.send(true);
     return room;
@@ -4403,8 +4845,10 @@ const Net = {
     for (const u of this.unsub) { try { u(); } catch (_) {} }
     this.unsub = [];
     const room = this.room;
-    this.room = null; this.role = null; this.phase = 'off'; this.code = '';
+    this.room = null; this.role = null; this.phase = 'off'; this.code = ''; this.pl = null;
     this.friends.clear();
+    document.body.classList.remove('online');
+    if (UI.chatOpen) UI.toggleChat(false);
     if (room) { try { await room.leave(); } catch (_) {} }
     if (!quiet) UI.dirty = true;
   },
@@ -4412,13 +4856,13 @@ const Net = {
     if (!this.role) return;
     const wasGuest = this.role === 'guest';
     this.leave(true);
-    G.toast(wasGuest ? 'Lost the connection. You are on your own now.' : 'Lost the connection to your friend.', 'warn');
+    G.toast(wasGuest ? 'Lost the connection. You are on your own now.' : 'Lost the connection to the others.', 'warn');
     MP.refresh();
   },
   friendList() { return [...this.friends.values()].filter((f) => f.player); },
   hostFriend() { for (const f of this.friends.values()) if (f.pres && f.pres.r === 'host') return f; return null; },
   // remote players the monsters can hunt (host only)
-  preys() { const out = []; for (const f of this.friends.values()) if (f.player && f.inGame) out.push(f.player); return out; },
+  preys() { const out = []; for (const f of this.friends.values()) if (f.player && f.inGame && f.player.alive) out.push(f.player); return out; },
 
   // ---- things I did, shared with the others ----
   edit(...e) { if (!this.role || this.applying || this.phase !== 'play') return; this.edits.push([++this.seq, ...e]); if (this.edits.length > 70) this.edits.shift(); },
@@ -4428,11 +4872,17 @@ const Net = {
   // ---- my presence ----
   send(now) {
     if (!this.room) return;
-    const p = G.player, o = { g: 1, r: this.role, ph: this.phase, sd: G.seed };
+    const p = G.player, o = { g: 1, r: this.role, ph: this.phase, sd: G.seed, nm: this.nm() };
+    if (this.role === 'host') { o.st = this.settings; if (this.pl) o.pl = this.pl; }
     if (this.phase === 'play' && p && G.world) {
-      const flags = (p.alive ? 1 : 0) | (p.sprinting ? 2 : 0) | (p.swingTool === 'pick' ? 4 : 0) | (p.hurtT > 0 ? 8 : 0) | (p.relics.has('charm') ? 16 : 0);
+      // 1 standing, 2 running, 4 digging, 8 just hurt, 32 in bed, 64 climbed out
+      const flags = (p.alive ? 1 : 0) | (p.sprinting ? 2 : 0) | (p.swingTool === 'pick' ? 4 : 0) | (p.hurtT > 0 ? 8 : 0) | (G.sleep ? 32 : 0) | (p.escaped ? 64 : 0);
       o.p = [Math.round(p.x), Math.round(p.y), Math.round(p.face * 100) / 100, Math.round(p.vx), Math.round(p.vy), flags,
         Math.round(p.swing * 100) / 100, HAMMER_ORDER.indexOf(p.hammer), PICK_ORDER.indexOf(p.pick)];
+      // the relics that matter to the others: bone charm (the host's monsters), hearth stone and kin lantern (teammates near you)
+      o.rl = (p.relics.has('charm') ? 1 : 0) | (p.relics.has('hearth') ? 2 : 0) | (p.relics.has('kinlamp') ? 4 : 0);
+      if (this.chat) o.ch = this.chat;
+      if (this.role === 'host') o.dy = G.day;
       const w = G.world;
       o.e = this.edits.map((e) => (e[1] === 'w' ? [e[0], 'w', e[2], w.t[e[2]], Math.round(w.maxhp[e[2]])] : e));
       if (this.noise) o.n = this.noise;
@@ -4449,40 +4899,64 @@ const Net = {
 
   // ---- the others ----
   onPeers(c) {
+    for (const pr of c.peers) if (pr.sameTab) this.me = pr.peer;
     for (const pr of c.peers) {
-      if (pr.sameTab) { this.me = pr.peer; continue; }
+      if (pr.sameTab) continue;
       if (pr.kind !== 'viewer' || !pr.presence || pr.presence.g !== 1) continue;
       let f = this.friends.get(pr.peer);
       if (!f) {
-        f = { peer: pr.peer, pres: null, lastSeq: 0, lastNoise: 0, player: null, alive: true, inGame: false, suit: SUITS[this.friends.size % SUITS.length], tx: 0, ty: 0, t: 0 };
+        const used = new Set([...this.friends.values()].map((q) => q.suit));
+        const ch = pr.presence.ch;
+        f = { peer: pr.peer, pres: null, lastSeq: 0, lastNoise: 0, lastChat: Array.isArray(ch) ? ch[0] : 0, player: null, alive: true, escaped: false, inBed: false, inGame: false,
+          name: nameOf(pr.presence.nm), suit: SUITS.find((su) => !used.has(su)) || SUITS[0], tx: 0, ty: 0, t: 0 };
         this.friends.set(pr.peer, f);
-        if (this.phase === 'play') G.toast('Your friend joined the game.', '');
+        if (this.phase === 'play' && pr.presence.ph === 'play') G.toast(`${f.name} joined the game.`, '');
       }
       if (f.pres === pr.presence) continue;
       f.pres = pr.presence;
+      f.name = nameOf(f.pres.nm);
       this.receive(f);
     }
     for (const pr of c.left) {
       const f = this.friends.get(pr.peer);
       if (!f) continue;
       this.friends.delete(pr.peer);
-      if (f.pres && f.pres.r === 'host' && this.role === 'guest') {
-        // the host is gone: this game takes over the monsters
-        this.role = null;
-        if (this.phase === 'play') {
-          for (const m of G.monsters) { m.target.x = m.x; m.target.y = m.y; m.flowT = 0; }
-          G.toast('Your friend left. The monster is yours alone now.', 'dread');
-        }
-        this.leave(true);
-      } else if (this.phase === 'play') G.toast('Your friend left the game.', 'warn');
+      if (this.phase === 'play' && f.inGame) G.toast(`${f.name} left the game.`, 'warn');
+      if (f.pres && f.pres.r === 'host' && this.role === 'guest') this.hostLeft();
     }
     MP.refresh();
+  },
+  // the host is gone: the player with the smallest id takes over the monsters and the days
+  hostLeft() {
+    const playing = this.phase === 'play';
+    const left = [this.me, ...[...this.friends.values()].filter((q) => !playing || q.inGame).map((q) => q.peer)].filter(Boolean).sort();
+    if (left[0] !== this.me) return; // someone else takes over; their monsters will show up here
+    for (const m of G.monsters) {
+      m.target.x = m.x; m.target.y = m.y; m.flowT = 0; m.flowVer = -1;
+      if (m.state === 'dormant') m.wakeAt = G.time + 5;
+    }
+    if (!this.friends.size) {
+      this.role = null;
+      if (playing) G.toast('Everyone else left. You are on your own now.', 'dread');
+      this.leave(true);
+      return;
+    }
+    this.role = 'host';
+    this.pl = left;
+    if (playing) G.toast('The host left. Your game runs the monsters now.', '');
+    this.send();
   },
 
   receive(f) {
     const pr = f.pres;
+    if (this.role === 'guest' && pr.r === 'host') this.adopt(pr.st);
     // the host started (or restarted) a game: build the same cave from the same seed
     if (this.role === 'guest' && pr.r === 'host' && pr.ph === 'play' && pr.sd && (this.phase !== 'play' || pr.sd !== G.seed)) {
+      // a game that started without me (or is full)
+      if (Array.isArray(pr.pl) && this.me && !pr.pl.includes(this.me)) {
+        if (!this.full) { this.full = true; MP.err('That game has already started, or it is full. Ask for a new code.'); }
+        return;
+      }
       this.phase = 'play';
       this.edits = [];
       newGame(pr.sd);
@@ -4501,15 +4975,22 @@ const Net = {
     const q = f.player, a = pr.p;
     f.tx = a[0]; f.ty = a[1]; f.t = performance.now();
     q.netFace = a[2]; q.vx = a[3]; q.vy = a[4];
-    const alive = !!(a[5] & 1);
-    const died = f.alive && !alive;
-    f.alive = q.alive = alive;
-    if (died && G.player.alive) G.toast('It caught your friend!', 'dread');
-    // you were watching them: now everyone is down
-    if (died && !G.player.alive && G.state === 'dead') { G.spectate = false; G.showOver(); }
+    const alive = !!(a[5] & 1), escaped = !!(a[5] & 64);
+    const fell = f.alive && !alive && !escaped, out = !f.escaped && escaped, up = !f.alive && alive;
+    f.alive = q.alive = alive; f.escaped = q.escaped = escaped; f.inBed = !!(a[5] & 32);
+    if (fell && G.player.alive) G.toast(this.settings.revive === 'off' ? `It got ${f.name}!` : `${f.name} is down! Hold USE beside them to get them up.`, 'dread');
+    if (out) G.toast(`${f.name} climbed out!`, 'gold');
+    if (up && G.player.alive) G.toast(`${f.name} is back on their feet.`, '');
+    // you were watching them: the over screen changes (everyone may be down now)
+    if ((fell || out) && !G.player.alive && G.state === 'dead') { G.spectate = false; G.showOver(); }
     q.sprinting = !!(a[5] & 2); q.swingTool = a[5] & 4 ? 'pick' : 'hammer'; q.hurtT = a[5] & 8 ? 0.2 : 0;
-    if (a[5] & 16) q.relics.add('charm'); else q.relics.delete('charm');
+    const rl = pr.rl | 0;
+    for (const [bit, id] of [[1, 'charm'], [2, 'hearth'], [4, 'kinlamp']]) { if (rl & bit) q.relics.add(id); else q.relics.delete(id); }
     q.swing = a[6]; q.hammer = HAMMER_ORDER[a[7]] || 'mallet'; q.pick = PICK_ORDER[a[8]] || 'rustypick';
+    // what they said
+    if (Array.isArray(pr.ch) && pr.ch[0] !== f.lastChat) { f.lastChat = pr.ch[0]; G.showChat(q, f.name, pr.ch[1] | 0); }
+    // the host keeps the days
+    if (this.role === 'guest' && pr.r === 'host' && typeof pr.dy === 'number' && pr.dy > G.day && pr.dy < 1000 && !(G.sleep && !G.sleep.wait)) G.newDay(pr.dy); // (asleep, the morning brings it)
     // what they changed
     const edits = Array.isArray(pr.e) ? pr.e : [];
     for (const e of edits) {
@@ -4543,7 +5024,25 @@ const Net = {
     } else if (k === 'k') {
       const j = G.pickups.findIndex((pk) => pk.uid === e[2]);
       if (j >= 0) G.pickups.splice(j, 1);
-    } else if (k === 't') G.addTorch(e[2], e[3], e[4]);
+    } else if (k === 't') G.addTorch(e[2], e[3], LIGHT_KINDS[e[4]] || 'torch');
+    else if (k === 'o') G.addProp(PROP_KINDS[e[2]], e[3], e[4]);
+    else if (k === 'B') { if (!G.beds.some((b) => b.id === e[2])) G.placeBed(e[3], e[4], f.peer, e[2]); }
+    else if (k === 'X') { const b = G.beds.find((o) => o.id === e[2]); if (b) { if (e[3]) G.removeBed(b); else G.breakBed(b, 'remote'); } }
+    else if (k === 'd') { // things dropped on the ground
+      const it = ITEMS[e[3]], n = e[4] | 0;
+      if (it && (it.kind === 'mat' || it.kind === 'use') && n > 0 && n < 1000 && !G.pickups.some((pk) => pk.uid === e[2])) { const pk = mkPickup(e[3], n, e[5], e[6]); pk.uid = e[2]; G.pickups.push(pk); }
+    } else if (k === 'g') { // a teammate who went down handed me their things
+      if (e[2] !== this.me) return;
+      for (let j = 3; j + 1 < e.length; j += 2) { const it = ITEMS[e[j]], n = e[j + 1] | 0; if (it && (it.kind === 'mat' || it.kind === 'use') && n > 0 && n < 1000) G.player.give(e[j], n); }
+      G.toast(`${f.name}'s things came to you.`, 'gold');
+    } else if (k === 'h') { // a teammate hit me with their hammer
+      if (e[2] === this.me && this.settings.pvp === 'on' && G.player.alive) {
+        G.player.hurt(clamp(e[3] | 0, 1, 40), e[4], e[5], 'player', f.name);
+        const p = G.player, a = Math.atan2(p.y - e[5], p.x - e[4]); p.kx += Math.cos(a) * PVP.push; p.ky += Math.sin(a) * PVP.push;
+      }
+    } else if (k === 'r') { // a teammate got me back up
+      if (e[2] === this.me && this.settings.revive !== 'off') G.revive(clamp(e[3] | 0, 10, 100), 'team', f.name);
+    } else if (k === 'n') G.night(e[2] | 0); // everyone is in bed: the night passes
     else if (k === 'p') G.traps.push({ x: e[2], y: e[3], armed: true });
     else if (k === 'q') { for (const tr of G.traps) if (dist(tr.x, tr.y, e[2], e[3]) < 4) tr.armed = false; }
     else if (k === 'f') G.flares.push({ x: e[2], y: e[3], vx: e[4], vy: e[5], t: 0, life: 15, r: 3 });
@@ -4586,8 +5085,8 @@ const Net = {
     ctx.font = '600 8px system-ui, sans-serif'; ctx.textAlign = 'center';
     for (const f of this.friends.values()) {
       const q = f.player;
-      if (!q || !f.inGame) continue;
-      const label = q.alive ? 'Friend' : 'Friend (down)';
+      if (!q || !f.inGame || q.escaped) continue;
+      const label = q.alive ? f.name : `${f.name} (down)`;
       ctx.fillStyle = 'rgba(0,0,0,0.6)'; ctx.fillText(label, q.x + 0.6, q.y - 15.4);
       ctx.fillStyle = q.alive ? '#bfe3ff' : '#ff9a8a'; ctx.fillText(label, q.x, q.y - 16);
     }
@@ -4595,7 +5094,7 @@ const Net = {
   },
 };
 
-// ---------- the "Play with a friend" screen ----------
+// ---------- the "Play together" screen ----------
 const MP = {
   $: (id) => document.getElementById(id),
   init() {
@@ -4608,10 +5107,29 @@ const MP = {
     $('mpHost').addEventListener('click', () => this.host());
     $('mpJoin').addEventListener('click', () => this.join());
     $('mpStart').addEventListener('click', () => this.start());
+    $('mpReroll').addEventListener('click', () => this.reroll());
     $('mpCopy').addEventListener('click', () => { try { navigator.clipboard.writeText(Net.code).then(() => { $('mpCopy').textContent = 'Copied'; }, () => {}); } catch (_) {} });
+    // the host's choices; the others see them but can't change them
+    $('mpSet').addEventListener('click', (e) => {
+      const b = e.target.closest('[data-set]');
+      if (!b || Net.role !== 'host' || Net.phase === 'play') return;
+      Net.settings[b.dataset.set] = b.dataset.val;
+      Net.send();
+      this.refresh();
+    });
     const inp = $('mpCode');
     inp.addEventListener('input', () => { inp.value = inp.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 5); });
     inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') this.join(); });
+    if (!Array.isArray(Save.data.name)) Save.setName([Math.floor(Math.random() * NAME_A.length), Math.floor(Math.random() * NAME_B.length)]);
+  },
+  // a new name from the word lists
+  reroll() {
+    const [a, b] = Net.nm();
+    let n;
+    do n = [Math.floor(Math.random() * NAME_A.length), Math.floor(Math.random() * NAME_B.length)]; while (n[0] === a && n[1] === b);
+    Save.setName(n);
+    Net.send();
+    this.refresh();
   },
   show() {
     const $ = this.$;
@@ -4634,7 +5152,7 @@ const MP = {
   },
   err(t) { this.$('mpErr').textContent = t; },
   noRoom() {
-    this.err("Multiplayer works only when the game is opened in Claude, signed in. Your friend needs an invite to this game: use Share on the main menu to send it.");
+    this.err('Playing together works only when the game is opened in Claude, signed in. The others need an invite to this game: use Share on the main menu to send it.');
   },
   async host() {
     this.err(''); this.$('mpHost').disabled = true;
@@ -4650,34 +5168,53 @@ const MP = {
     catch (e) { if (e.message === 'unavailable') this.noRoom(); else this.err("Couldn't join. Check the code and try again."); }
     this.$('mpJoin').disabled = false;
   },
+  // the host starts the game with everyone in the lobby (up to MP_MAX players)
   start() {
     if (Net.role !== 'host' || !Net.friends.size) return;
     Net.phase = 'play';
     Net.edits = [];
+    Net.pl = [Net.me, ...[...Net.friends.keys()]].filter(Boolean).slice(0, MP_MAX);
     startGame(true);
     Net.send();
     this.close();
   },
   refresh() {
     const $ = this.$;
-    if (!$('mp')) return;
-    $('mpCodeShow').textContent = Net.code || '-----';
-    const n = Net.friends.size;
-    const isHost = Net.role === 'host';
-    $('mpCopy').classList.toggle('hidden', !isHost);
-    $('mpStart').classList.toggle('hidden', !isHost);
-    $('mpStart').disabled = !n;
-    $('mpCodeLabel').textContent = isHost ? 'Your game code: send it to your friend' : 'You joined game';
-    let s;
-    if (isHost) s = n ? (n === 1 ? 'Your friend is here. Start when you are ready.' : `${n} friends are here. Start when you are ready.`) : 'Waiting for your friend to join...';
-    else if (Net.role === 'guest') s = Net.hostFriend() ? 'Connected. Waiting for your friend to start the game...' : 'Looking for the game... Make sure your friend created it and the code is right.';
-    else s = '';
-    $('mpStatus').textContent = s;
-    // the pause and death screens get a "Leave game" button while playing together
+    // in a game together: the chat, and "Leave game" on the pause and over screens
     const inGame = !!Net.role && Net.phase === 'play';
+    document.body.classList.toggle('online', inGame);
+    if ($('btnChatHide')) $('btnChatHide').classList.toggle('hidden', !inGame);
     $('btnLeave').classList.toggle('hidden', !inGame);
     $('btnPauseLeave').classList.toggle('hidden', !inGame);
     $('btnRestart').classList.toggle('hidden', Net.role === 'guest');
+    if (!$('mp')) return;
+    $('mpMe').textContent = Net.name();
+    $('mpCodeShow').textContent = Net.code || '-----';
+    const isHost = Net.role === 'host', n = Net.friends.size, full = n + 1 > MP_MAX;
+    $('mpCopy').classList.toggle('hidden', !isHost);
+    $('mpStart').classList.toggle('hidden', !isHost);
+    $('mpStart').disabled = !n;
+    $('mpCodeLabel').textContent = isHost ? 'Your game code: send it to the others' : 'You joined game';
+    // who is here
+    const list = [{ name: Net.name() + ' (you)', host: isHost }, ...[...Net.friends.values()].map((f) => ({ name: f.name, host: f.pres && f.pres.r === 'host' }))];
+    const box = $('mpPlayers');
+    // (players' updates arrive many times a second: only rebuild when something changed, so the buttons stay put)
+    const key = JSON.stringify([list, Net.settings, isHost, Net.phase]);
+    if (key !== this.lastKey) {
+      this.lastKey = key;
+      box.textContent = '';
+      const head = document.createElement('div'); head.className = 'mpHead'; head.textContent = `Players ${Math.min(list.length, MP_MAX)} / ${MP_MAX}`; box.appendChild(head);
+      list.slice(0, MP_MAX).forEach((p) => { const el = document.createElement('div'); el.className = 'mpP'; el.textContent = p.name + (p.host ? ' · host' : ''); box.appendChild(el); });
+      // the host's choices
+      $('mpSet').innerHTML = SETTING_KEYS.map((k) => `<div class="setRow"><span>${MP_SETTINGS[k].label}</span><div class="seg">` +
+        MP_SETTINGS[k].opts.map(([v, label]) => `<button data-set="${k}" data-val="${v}" class="${Net.settings[k] === v ? 'on' : ''}"${isHost && Net.phase !== 'play' ? '' : ' disabled'}>${label}</button>`).join('') + '</div></div>').join('') +
+        (isHost ? '' : '<p class="dim">The host chooses these.</p>');
+    }
+    let st;
+    if (isHost) st = !n ? 'Waiting for others to join...' : full ? `The game is full: only the first ${MP_MAX} play.` : 'Start when everyone is here.';
+    else if (Net.role === 'guest') st = Net.hostFriend() ? 'Connected. Waiting for the host to start the game...' : 'Looking for the game... Make sure the code is right.';
+    else st = '';
+    $('mpStatus').textContent = st;
   },
 };
 
@@ -4697,7 +5234,10 @@ const G = {
   nextSpawn: 300, monsterCount: 0, target: null, lights: [], glowTiles: [],
   toast(t, k) { UI.toast(t, k); },
   modeId: 'medium', mode: MODES.medium, buffs: {}, camp: null, campMask: null,
+  beds: [], bed: null, ladder: null, day: 1, dayT: 0, bubbles: [],
 };
+// playing together online right now
+G.online = () => !!Net.role && Net.phase === 'play';
 // the difficulty you last played
 G.loadMode = () => { const m = Save.data.mode; if (MODES[m]) { G.modeId = m; G.mode = MODES[m]; } };
 G.loadMode();
@@ -4743,7 +5283,8 @@ function newGame(seed) {
   G.monsters = []; G.critters = []; G.bot = null; G.buffs = {}; G.camp = null; G.campMask = null; G.pickups = []; G.torches = []; G.traps = []; G.flares = []; G.candles = []; G.decals = []; G.props = [];
   G.fx = new Particles(); G.floats = new FloatTexts();
   G.time = 0; G.shake = 0; G.flash = 0; G.pulse = 0; G.scare = 0; G.punch = 0; G.blackout = 0; G.phantomT = rr(14, 24); G.phantoms = []; G.nextSpawn = 300; G.monsterCount = 0; G.warned = false;
-  G.bed = null; G.day = 1; G.sleep = null; G.sleepCd = 0; G.wakeFade = 0;
+  G.bed = null; G.beds = []; G.day = 1; G.dayT = 0; G.ladder = null; G.bubbles = []; G.teamOver = false; G.daylight = 0;
+  G.sleep = null; G.sleepCd = 0; G.wakeFade = 0;
   G.cam.x = G.player.x; G.cam.y = G.player.y;
   populate(gen);
   setupMode(gen);
@@ -4785,9 +5326,9 @@ function setupMode(gen) {
     for (let dy = -R; dy <= R; dy++) for (let dx = -R; dx <= R; dx++) if (Math.hypot(dx, dy) < CAMP.r + 0.5 && w.inb(cp.x + dx, cp.y + dy)) G.campMask[(cp.y + dy) * w.w + cp.x + dx] = 1;
     for (let k = 0; k < 7; k++) {
       const a = (k / 7) * TAU + 0.3, tx = Math.round(cp.x + Math.cos(a) * (CAMP.r - 0.9)), ty = Math.round(cp.y + Math.sin(a) * (CAMP.r - 0.9));
-      if (w.get(tx, ty) === T.FLOOR) G.torches.push({ x: tx * TILE + 16, y: ty * TILE + 16, big: false, seed: Math.random() * 100, path: null, ver: -1, camp: true });
+      if (w.get(tx, ty) === T.FLOOR) G.torches.push({ x: tx * TILE + 16, y: ty * TILE + 16, kind: 'torch', big: false, seed: Math.random() * 100, path: null, ver: -1, camp: true });
     }
-    G.torches.push({ x: cx, y: cy + 58, big: true, seed: Math.random() * 100, path: null, ver: -1, camp: true }); // his campfire
+    G.torches.push({ x: cx, y: cy + 58, kind: 'brazier', big: true, seed: Math.random() * 100, path: null, ver: -1, camp: true }); // his campfire
     G.pickups = G.pickups.filter((pk) => !G.inCamp(pk.x, pk.y, 10));
     G.restock();
   }
@@ -4925,7 +5466,7 @@ function populate(gen) {
 
   // unique tools and relics, deeper = better
   const spots = [...gen.rooms.slice(1, -1).map((r) => ({ x: r.cx, y: r.cy, d: r.d })), ...gen.deadEnds].sort((a, b) => a.d - b.d);
-  const uniques = UNIQUE_DEPTH;
+  const online = G.online(), uniques = UNIQUE_DEPTH.filter(([id]) => online || !ITEMS[id].online);
   const copies = Math.max(3, Math.round(A * 1.4)); // tools and relics: plenty of chances to find each one
   for (let c = 0; c < copies; c++) for (const [id, f0] of uniques) {
     const f = f0 * (0.45 + 0.55 * c / (copies - 1)) + (rng() - 0.5) * 0.06;
@@ -4955,7 +5496,7 @@ function populate(gen) {
   for (let k = 0; k < n(95); k++) {
     const o = randOpen(6);
     let [id, n] = rollLoot(LOOT_GROUND, rng);
-    if ((id === 'iron' && o.d < 30) || (id === 'crystal' && o.d < 60) || (id === 'gold' && o.d < 22) || (id === 'medkit' && o.d < 25)) [id, n] = ['wood', 2];
+    if ((id === 'iron' && o.d < 30) || (id === 'crystal' && o.d < 60) || (id === 'gold' && o.d < 22) || (id === 'medkit' && o.d < 25) || (id === 'copper' && o.d < 14)) [id, n] = ['wood', 2];
     G.pickups.push(mkPickup(id, n, o.x * TILE + rr(8, 24), o.y * TILE + rr(8, 24)));
   }
   for (const de of gen.deadEnds) {
@@ -5002,7 +5543,8 @@ function populate(gen) {
     const [id, n] = rollLoot(LOOT_CRATE, rng);
     G.pickups.push(mkPickup(id, n, o.x * TILE + 16 + rr(-10, 10), o.y * TILE + 16 + rr(-10, 10)));
     if (rng() < 0.65) {
-      const u = UNIQUE_ORDER[Math.floor(rng() * rng() * UNIQUE_ORDER.length)];
+      const list = UNIQUE_ORDER.filter((id) => online || !ITEMS[id].online);
+      const u = list[Math.floor(rng() * rng() * list.length)];
       const pk = mkPickup(u, 1, o.x * TILE + 16 + rr(-10, 10), o.y * TILE + 16 + rr(-10, 10)); pk.unique = true; pk.glow = false;
       G.pickups.push(pk);
     }
@@ -5040,8 +5582,239 @@ G.objectAt = (tx, ty) => {
   const inT = (o) => Math.floor(o.x / TILE) === tx && Math.floor(o.y / TILE) === ty;
   return G.torches.some(inT) || G.traps.some(inT) || G.candles.some(inT) || G.props.some(inT);
 };
-// big = a brazier: more light, and it keeps the monster further off
-G.addTorch = (x, y, big) => { G.torches.push({ x, y, big: !!big, seed: Math.random() * 100, path: null, ver: -1 }); Net.edit('t', x, y, big ? 1 : 0); };
+// lights you build: a torch, a lantern, a brazier or a campfire (see LIGHTS)
+G.addTorch = (x, y, kind = 'torch') => {
+  if (!LIGHTS[kind]) kind = 'torch';
+  G.torches.push({ x, y, kind, big: kind === 'brazier', seed: Math.random() * 100, path: null, ver: -1 });
+  Net.edit('t', x, y, LIGHT_KINDS.indexOf(kind));
+};
+// bells, wards, basins, tar pits and decoy chimes
+const PROP_KINDS = ['bell', 'ward', 'basin', 'tar', 'chime'];
+G.addProp = (kind, x, y) => {
+  if (!PROP_KINDS.includes(kind)) return;
+  G.props.push({ kind, x, y, cd: kind === 'chime' ? 8 : 0, ring: 0, fill: 0, seed: Math.random() * 10 });
+  Net.edit('o', PROP_KINDS.indexOf(kind), x, y);
+};
+G.inTar = (x, y) => { for (const pr of G.props) if (pr.kind === 'tar' && Math.abs(pr.x - x) < 16 && Math.abs(pr.y - y) < 16) return true; return false; };
+G.nearFire = (x, y) => { for (const t of G.torches) if (t.kind === 'campfire' && dist(t.x, t.y, x, y) < 2.4 * TILE) return true; return false; };
+
+// ---------- beds: one for each player; a broken bed drops what it was made of ----------
+const BED_COST = BUILDS.find((b) => b.id === 'b_bed').cost;
+G.placeBed = (x, y, owner, id) => {
+  const b = { kind: 'bed', x, y, owner: owner || 'me', id: id || `${Net.me || 'me'}:${Math.floor(Math.random() * 1e9)}`, hp: BED_HP, hitT: 0, seed: Math.random() * 10 };
+  G.props.push(b); G.beds.push(b);
+  if (!owner) { G.bed = b; Net.edit('B', b.id, Math.round(x), Math.round(y)); }
+  UI.dirty = true;
+  return b;
+};
+G.removeBed = (b) => {
+  G.props = G.props.filter((o) => o !== b);
+  G.beds = G.beds.filter((o) => o !== b);
+  if (G.bed === b) { G.bed = null; if (G.sleep) G.wake('bed'); }
+  UI.dirty = true;
+};
+// by: 'monster' (it smashed it here), 'remote' (it happened in another player's game: they drop the things)
+G.breakBed = (b, by) => {
+  if (!G.beds.includes(b)) return;
+  const mine = b === G.bed, p = G.player;
+  G.removeBed(b);
+  if (by !== 'remote') { G.dropItems(BED_COST, b.x, b.y); Net.edit('X', b.id, 0); }
+  G.fx.burst(22, () => { const a = Math.random() * TAU, v = rr(40, 170); return { x: b.x, y: b.y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, vz: rr(40, 140), g: 300, bounce: 0.3, life: rr(0.8, 1.6), size: rr(2, 4), col: '#7a5230', shape: 's', vr: rr(-10, 10), drag: 1.2 }; });
+  G.fx.burst(16, () => ({ x: b.x + rr(-8, 8), y: b.y + rr(-8, 8), vx: rr(-40, 40), vy: rr(-40, 40), life: rr(1.2, 2.2), size: rr(2, 3), size2: rr(4, 7), col: '#e8e4dc', alpha: 0.6, drag: 1.5 }));
+  const d = dist(b.x, b.y, p.x, p.y), vol = clamp(1 - d / (24 * TILE), 0.08, 1);
+  Sound.breakTile('wood', vol, clamp((b.x - p.x) / (9 * TILE), -1, 1));
+  addDecal('pebbles', b.x, b.y, 28, Math.random() * TAU, 1);
+  if (mine) G.toast('It wrecked your bed! Its silk and pelts lie where it stood.', 'warn');
+};
+// your own bed, packed up: everything it was made of goes back in your pack
+G.packBed = () => {
+  const b = G.bed;
+  if (!b || G.sleep) return;
+  G.removeBed(b);
+  Net.edit('X', b.id, 1);
+  for (const k in BED_COST) G.player.give(k, BED_COST[k]);
+  Sound.build('wood');
+  G.floats.add(b.x, b.y - 12, 'bed packed up', '#ffd890');
+  G.toast('You packed up your bed. Build it again wherever you like.', 'gold');
+};
+
+// things that fall on the ground for anyone to pick up (online, everyone sees them)
+G.dropSeq = 0;
+G.dropItems = (items, x, y) => {
+  const w = G.world;
+  for (const id in items) {
+    const n = items[id];
+    if (!(n > 0) || !ITEMS[id]) continue;
+    let px = x, py = y;
+    for (let k = 0; k < 6; k++) {
+      const a = Math.random() * TAU, r = rr(4, 15), qx = x + Math.cos(a) * r, qy = y + Math.sin(a) * r;
+      if (!w.solid(Math.floor(qx / TILE), Math.floor(qy / TILE))) { px = qx; py = qy; break; }
+    }
+    const pk = mkPickup(id, n, px, py);
+    pk.uid = `${Net.me || 'me'}#${++G.dropSeq}`;
+    pk.vz = rr(60, 110); pk.z = 1;
+    G.pickups.push(pk);
+    Net.edit('d', pk.uid, id, n, Math.round(px), Math.round(py));
+  }
+};
+
+// ---------- playing together: teammates near you ----------
+G.friendsIn = () => Net.friendList().filter((f) => f.inGame);
+G.hearthNear = (p) => {
+  if (!G.online()) return false;
+  for (const f of G.friendsIn()) { const q = f.player; if (q.alive && dist(q.x, q.y, p.x, p.y) < 6 * TILE && (p.relics.has('hearth') || q.relics.has('hearth'))) return true; }
+  return false;
+};
+G.kinNear = (p) => {
+  if (!G.online()) return false;
+  for (const f of G.friendsIn()) { const q = f.player; if (q.alive && dist(q.x, q.y, p.x, p.y) < 8 * TILE && (p.relics.has('kinlamp') || q.relics.has('kinlamp'))) return true; }
+  return false;
+};
+// a teammate who is down, close enough to help up
+G.downFriendNear = (x, y) => {
+  if (!G.online() || Net.settings.revive === 'off') return null;
+  // the one you are already helping up counts from a little further away
+  const cur = G.player && G.player.reviving;
+  for (const f of G.friendsIn()) { const q = f.player; if (!q.alive && !q.escaped && dist(q.x, q.y, x, y) < (f === cur ? 56 : 44)) return f; }
+  return null;
+};
+// a teammate right in front of you (for hitting)
+G.friendInFront = (p) => {
+  for (const f of G.friendsIn()) {
+    const q = f.player;
+    if (!q.alive) continue;
+    const d = dist(q.x, q.y, p.x, p.y);
+    if (d < 38 && (d < 16 || Math.abs(angDiff(p.face, Math.atan2(q.y - p.y, q.x - p.x))) < 1.1)) return f;
+  }
+  return null;
+};
+G.hitFriend = (f) => {
+  const p = G.player, q = f.player, dmg = PVP.dmg + p.H.tier * PVP.perTier;
+  Net.edit('h', f.peer, dmg, Math.round(p.x), Math.round(p.y));
+  Sound.bash(); G.shake = Math.max(G.shake, 3);
+  G.fx.burst(10, () => ({ x: q.x, y: q.y, vx: rr(-120, 120), vy: rr(-120, 120), life: rr(0.2, 0.4), size: 1.3, col: '#ffd27a', glow: true, shape: 'l', drag: 4 }));
+  const a = Math.atan2(q.y - p.y, q.x - p.x); q.x += Math.cos(a) * 6; q.y += Math.sin(a) * 6; // a small shove until their own position arrives
+  p.face = a;
+  G.noise(p.x, p.y, 8);
+};
+G.reviveFriend = (f) => {
+  Net.edit('r', f.peer, G.player.relics.has('rope') ? REVIVE.ropeHp : REVIVE.hp);
+  Sound.saved();
+  G.toast(`You got ${f.name} back up!`, 'gold');
+  f.player.alive = true; // until their own update arrives
+};
+// you went down in a game together: your things follow the host's choice, and you wait for help
+G.fall = () => {
+  const p = G.player, set = Net.settings;
+  if (set.items !== 'keep') {
+    const loot = p.takeLoot();
+    if (Object.keys(loot).length) {
+      let give = null, bd = Infinity;
+      if (set.items === 'give') for (const f of G.friendsIn()) { const q = f.player, d = dist(q.x, q.y, p.x, p.y); if (q.alive && d < bd) { bd = d; give = f; } }
+      if (give) { Net.edit('g', give.peer, ...Object.entries(loot).flat()); G.toast(`Your things went to ${give.name}.`, ''); }
+      else G.dropItems(loot, p.x, p.y);
+    }
+  }
+  if (p.relics.has('soulbond')) { p.relics.delete('soulbond'); p.selfRev = REVIVE.selfAfter; G.toast('Your soul pendant starts to glow...', 'gold'); }
+  G.sleep = null; G.spectate = false;
+  G.state = 'dead';
+  Sound.setTension(0);
+  Net.send();
+  UI.dirty = true;
+  setTimeout(() => { if (!p.alive && !p.escaped && G.state === 'dead') G.showOver(); }, 1300);
+};
+// back on your feet: how = 'team' (a teammate helped you up), 'bed' or 'self' (the soul pendant)
+G.revive = (hp, how, by) => {
+  const p = G.player;
+  if (p.alive || p.escaped || !G.online()) return;
+  if (how === 'bed') { if (!G.bed) return; p.x = G.bed.x; p.y = G.bed.y + 6; G.cam.x = p.x; G.cam.y = p.y; }
+  p.alive = true; p.hp = hp; p.invuln = 2.5; p.lastHurt = G.time; p.selfRev = 0; p.downT = 0; p.hurtT = 0;
+  p.hunger = Math.max(p.hunger, 25); p.thirst = Math.max(p.thirst, 25);
+  G.state = 'play'; G.spectate = false; G.teamOver = false;
+  document.getElementById('over').classList.add('hidden');
+  UI.bedUp = false; document.getElementById('btnBedUp').classList.add('hidden');
+  Sound.saved();
+  G.toast(how === 'bed' ? 'You wake up in your bed.' : how === 'self' ? 'Your soul pendant pulls you back up!' : `${by || 'A teammate'} got you back up!`, 'gold');
+  Net.send();
+  UI.dirty = true;
+};
+
+// ---------- days and the rescue ladder ----------
+G.newDay = (day, slept) => {
+  if (G.mode.reverse) return;
+  const next = day || G.day + 1;
+  if (next <= G.day) return; // this day already came (in a game together the host's day may arrive first)
+  G.day = next; G.dayT = 0;
+  if (!slept) G.toast(G.day >= RESCUE.day ? `Day ${G.day}.` : `Day ${G.day}. Hold on: a rescue ladder comes on day ${RESCUE.day}.`, 'gold');
+  if (G.day >= RESCUE.day && !G.ladder) G.dropLadder();
+  UI.dirty = true;
+};
+// where the ladder comes down: a far cavern, the same one in every player's game
+G.ladderSpot = () => {
+  const w = G.world, rng = makeRng(G.seed * 3 + 17);
+  const rooms = G.gen.rooms.filter((r) => !r.camp && r.d > 50 && r.d < Infinity).sort((a, b) => a.d - b.d);
+  const far = rooms.slice(Math.floor(rooms.length * 0.4));
+  const r = far[Math.floor(rng() * far.length)] || G.gen.rooms[G.gen.rooms.length - 1];
+  for (let k = 0; k <= 4; k++) for (let dy = -k; dy <= k; dy++) for (let dx = -k; dx <= k; dx++) {
+    if (w.get(r.cx + dx, r.cy + dy) === T.FLOOR) return { x: (r.cx + dx) * TILE + 16, y: (r.cy + dy) * TILE + 16 };
+  }
+  return { x: r.cx * TILE + 16, y: r.cy * TILE + 16 };
+};
+G.dropLadder = () => {
+  if (G.ladder || G.mode.reverse) return;
+  const s = G.ladderSpot(), p = G.player;
+  G.ladder = { x: s.x, y: s.y, path: null, ver: -1 };
+  Sound.rumble(0.7, 0); G.shake = Math.max(G.shake, 6);
+  setTimeout(() => Sound.wake(), 700);
+  G.toast(`A rescue ladder dropped down to the ${G.dirName(s.x - p.x, s.y - p.y)}! Find it and climb out.`, 'gold');
+  setTimeout(() => { if (G.state === 'play') G.toast('They heard it too...', 'dread'); }, 3800);
+  // they wake and go to see
+  if (Net.role !== 'guest') for (const m of G.monsters) {
+    if (m.state === 'dormant') m.wakeAt = Math.min(m.wakeAt, G.time + 4);
+    else if (m.state !== 'hunt' && m.state !== 'stare') { m.setState('search'); m.target.x = s.x + rr(-3, 3) * TILE; m.target.y = s.y + rr(-3, 3) * TILE; }
+  }
+  UI.dirty = true;
+};
+// up the ladder and out: you won
+G.escape = () => {
+  const p = G.player;
+  if (!p.alive || p.escaped || G.state !== 'play') return;
+  p.escaped = true; p.alive = false; p.climbT = 0;
+  G.state = 'dead'; G.sleep = null; G.daylight = 1;
+  Sound.setTension(0); Sound.wake(); Sound.saved();
+  const fastest = Save.escape(G.modeId), isBest = !fastest || G.time < fastest;
+  if (isBest) Save.setEscape(G.modeId, G.time);
+  if (G.time > Save.best(G.modeId)) Save.setBest(G.modeId, G.time);
+  Net.send();
+  setTimeout(() => {
+    document.getElementById('overTitle').textContent = 'You climbed out!';
+    document.getElementById('overTime').textContent = `Escaped on day ${G.day} after ${fmtTime(G.time)}`;
+    document.getElementById('overStats').textContent = `${G.mode.name} · ${p.stats.built} things built · ${p.stats.mined} tiles dug · ${p.stats.found} relics and tools found` +
+      (isBest ? ' · Fastest escape!' : ` · Fastest escape ${fmtTime(fastest)}`);
+    G.showOver();
+  }, 1500);
+};
+
+// ---------- quick chat (online): only the lines in CHAT_LINES can be sent ----------
+G.chatRate = { last: -99, times: [] };
+G.chatSend = (i) => {
+  if (!G.online() || !CHAT_LINES[i]) return;
+  const now = performance.now() / 1000, c = G.chatRate;
+  c.times = c.times.filter((t) => now - t < CHAT.burstT);
+  if (now - c.last < CHAT.gap || c.times.length >= CHAT.burst) { G.toast('Wait a moment before the next message', 'warn'); return; }
+  c.last = now; c.times.push(now);
+  Net.say(i);
+  G.showChat(G.player, 'You', i);
+  UI.toggleChat(false);
+};
+G.showChat = (who, name, i) => {
+  if (!CHAT_LINES[i]) return;
+  if (who !== G.player && UI.chatHidden) return;
+  G.bubbles = G.bubbles.filter((b) => b.who !== who);
+  G.bubbles.push({ who, text: CHAT_LINES[i], t: 0 });
+  UI.chatLine(name, CHAT_LINES[i], who === G.player);
+  Sound.clink();
+};
 // a bone ward bursts: it throws the monster back and stuns it
 G.burstWard = (i, m) => {
   const pr = G.props[i], p = G.player;
@@ -5074,41 +5847,62 @@ G.trySleep = () => {
   if (G.monsters.some((m) => m.state !== 'dormant' && dist(m.x, m.y, p.x, p.y) < 16 * TILE)) return no('You cannot sleep. It is too close.');
   if (p.hunger < SLEEP.need) return no('You are too hungry to sleep. Eat something first.');
   if (p.thirst < SLEEP.need) return no('You are too thirsty to sleep. Drink something first.');
-  G.sleep = { t: 0, hp0: p.hp, h0: p.hunger, w0: p.thirst, dream: DREAMS[Math.floor(Math.random() * DREAMS.length)] };
+  const wait = G.online();
+  G.sleep = { t: 0, wait, hp0: p.hp, h0: p.hunger, w0: p.thirst, dream: DREAMS[Math.floor(Math.random() * DREAMS.length)] };
   p.x = G.bed.x; p.y = G.bed.y; p.vx = p.vy = p.kx = p.ky = 0; p.face = -Math.PI / 2; p.mineIdx = -1;
-  Sound.setMuffled(true); Sound.sleep();
+  if (wait) G.toast('You lie down. The night passes when everyone still standing is in bed. Move to get up.', '');
+  else { Sound.setMuffled(true); Sound.sleep(); }
   UI.dirty = true;
+};
+// online: everyone is in bed, the night begins (day = the day you wake up to)
+G.night = (day) => {
+  const s = G.sleep, p = G.player;
+  if (s && s.wait) {
+    s.wait = false; s.t = 0; s.night = day; s.hp0 = p.hp; s.h0 = p.hunger; s.w0 = p.thirst;
+    Sound.setMuffled(true); Sound.sleep();
+  } else if (!s && day > G.day) G.newDay(day);
 };
 // a night passes in a few seconds; the world runs faster meanwhile, so it can still find you
 function sleepTick(dt) {
   const s = G.sleep, p = G.player;
   s.t += dt;
+  if (s.wait) {
+    // lying in bed, waiting for the others: moving gets you up, it coming close wakes you
+    p.vx = p.vy = 0;
+    if (Math.hypot(Input.move.x, Input.move.y) > 0.5 || Input.usePressed) G.wake('up');
+    else if (G.monsters.some((m) => m.state !== 'dormant' && dist(m.x, m.y, p.x, p.y) < 6 * TILE)) G.wake('near');
+    return;
+  }
   const k = clamp(s.t / SLEEP.dur, 0, 1);
   p.hp = Math.max(p.hp, lerp(s.hp0, 100, k));
   p.hunger = Math.max(0, s.h0 - SLEEP.hunger * k);
   p.thirst = Math.max(0, s.w0 - SLEEP.thirst * k);
   p.vx = p.vy = 0; p.stam = 100; p.exhausted = false;
-  G.time += dt * (SLEEP.fast - 1);
+  if (!G.online()) G.time += dt * (SLEEP.fast - 1); // together, time can't hurry for one player
   // you wake when it gets close, so walls around your bed buy you time to run
   if (G.monsters.some((m) => m.state !== 'dormant' && dist(m.x, m.y, p.x, p.y) < 6 * TILE)) G.wake('near');
   else if (s.t >= SLEEP.dur) G.wake(false);
 }
 // why: 'attack', 'near' or 'bell' cut the night short (no new day); nothing = you slept the night through
 G.wake = (why) => {
-  const p = G.player;
-  if (!G.sleep) return;
-  G.sleep = null; G.sleepCd = 2; G.wakeFade = why ? 0.45 : 1;
+  const p = G.player, s = G.sleep;
+  if (!s) return;
+  G.sleep = null; G.sleepCd = 2;
+  if (why === 'up') { UI.dirty = true; return; } // got up before the night began
+  G.wakeFade = why ? 0.45 : 1;
   Sound.setMuffled(G.state === 'pause');
   if (why) {
-    G.toast({ attack: 'You wake to claws! RUN!', near: 'You jolt awake. Something is right outside!', bell: 'Your bell woke you. It is coming!', bite: 'Something bit you awake!' }[why], 'dread');
+    const msg = { attack: 'You wake to claws! RUN!', near: 'You jolt awake. Something is right outside!', bell: 'Your bell woke you. It is coming!', bite: 'Something bit you awake!', bed: 'Your bed is wrecked! RUN!' }[why];
+    if (msg && !(s.wait && why === 'near')) G.toast(msg, 'dread');
+    else if (msg) G.toast('You get up. Something is right outside!', 'dread');
     G.scare = Math.max(G.scare, why === 'attack' ? 0.6 : 0.3);
     G.shake = Math.max(G.shake, 4);
   } else {
-    G.day++;
     p.hp = 100;
-    G.toast(`Day ${G.day}. You feel rested, but hungry and thirsty.`, 'gold');
+    G.toast(`Day ${s.night ? Math.max(G.day, s.night) : G.day + 1}. You feel rested, but hungry and thirsty.`, 'gold');
     Sound.wake();
-    G.resetMonsters();
+    G.newDay(s.night, true);
+    if (Net.role !== 'guest') G.resetMonsters();
     G.restock();
     if (G.monsters.length) setTimeout(() => { if (G.state === 'play') G.toast('Its tracks lead far away. It lost your trail while you slept.', ''); }, 1800);
   }
@@ -5174,7 +5968,7 @@ G.throwFlare = (p) => {
 };
 // a random tool or relic you don't own yet, the weaker ones more likely
 G.rollUnique = () => {
-  const p = G.player, list = UNIQUE_ORDER.filter((id) => !p.owns(id));
+  const p = G.player, online = G.online(), list = UNIQUE_ORDER.filter((id) => !p.owns(id) && (online || !ITEMS[id].online));
   if (!list.length) return null;
   let tot = 0;
   const wts = list.map((id) => { const v = 1 / (1 + UNIQUE_ORDER.indexOf(id) * 0.18); tot += v; return v; });
@@ -5187,7 +5981,7 @@ G.spawnPickup = (id, n, x, y, pop) => {
   if (pop) { const a = Math.random() * TAU; pk.vx = Math.cos(a) * rr(30, 70); pk.vy = Math.sin(a) * rr(30, 70); pk.vz = rr(80, 140); pk.z = 2; }
   G.pickups.push(pk);
 };
-G.breakTile = (tx, ty, by) => {
+G.breakTile = (tx, ty, by, m) => {
   const w = G.world, t = w.get(tx, ty), d = TD[t];
   if (!d.solid || d.hp === Infinity) return;
   const cx = tx * TILE + 16, cy = ty * TILE + 16, p = G.player;
@@ -5222,7 +6016,11 @@ G.breakTile = (tx, ty, by) => {
   const pd = dist(cx, cy, p.x, p.y), vol = Math.pow(clamp(1 - pd / (26 * TILE), 0, 1), 1.4);
   Sound.breakTile(d.mat, Math.max(0.1, vol * (brute ? 1 : 0.7)), clamp((cx - p.x) / (9 * TILE), -1, 1));
   G.shake = Math.max(G.shake, (brute ? 9 : 3) * vol);
-  if (by === 'monster' && d.built && pd < 16 * TILE) G.toast(`It broke through your ${d.name.toLowerCase()}!`, 'warn');
+  if (by === 'monster' && d.sticky && m) {
+    m.stun(d.sticky); m.vx = m.vy = 0;
+    G.fx.burst(18, () => ({ x: cx + rr(-12, 12), y: cy + rr(-12, 12), vx: rr(-70, 70), vy: rr(-70, 70), life: rr(0.6, 1.2), size: rr(1.5, 3), col: '#ffc860', glow: true, drag: 2.5 }));
+    if (pd < 16 * TILE) G.toast('It broke through your amber wall, and the resin holds it!', '');
+  } else if (by === 'monster' && d.built && pd < 16 * TILE) G.toast(`It broke through your ${d.name.toLowerCase()}!`, 'warn');
   UI.dirty = true;
 };
 G.gameOver = () => {
@@ -5231,7 +6029,7 @@ G.gameOver = () => {
   const p = G.player;
   const best = Save.best(G.modeId);
   if (G.time > best) Save.setBest(G.modeId, G.time);
-  const title = { monster: 'It caught you', starved: 'You starved in the dark', thirst: 'You died of thirst', camp: 'You withered by the fire', bite: 'The dark got you' }[p.cause] || 'You died';
+  const title = { monster: 'It caught you', starved: 'You starved in the dark', thirst: 'You died of thirst', camp: 'You withered by the fire', bite: 'The dark got you', player: 'Knocked out' }[p.cause] || 'You died';
   setTimeout(() => {
     document.getElementById('overTitle').textContent = title;
     document.getElementById('overTime').textContent = `You survived ${fmtTime(G.time)} · Day ${G.day}`;
@@ -5243,15 +6041,33 @@ G.gameOver = () => {
   }, 1600);
 };
 G.showOver = () => {
-  const again = document.getElementById('btnAgain');
-  const friendAlive = Net.role && Net.friendList().some((f) => f.inGame && f.player.alive);
+  const again = document.getElementById('btnAgain'), p = G.player, $ = (id) => document.getElementById(id);
+  const online = G.online();
+  const friendAlive = online && G.friendsIn().some((f) => f.player.alive);
   again.disabled = false;
-  if (!Net.role || Net.phase !== 'play') { again.textContent = 'Try again'; again.dataset.mode = 'restart'; }
-  else if (friendAlive) { again.textContent = 'Watch your friend'; again.dataset.mode = 'watch'; }
-  else if (Net.role === 'host') { again.textContent = 'Try again together'; again.dataset.mode = 'restart'; }
-  else { again.textContent = 'Waiting for your friend to restart...'; again.dataset.mode = 'wait'; again.disabled = true; }
+  if (online && !p.escaped && !p.alive) {
+    if (friendAlive) {
+      // down, while the others keep going
+      $('overTitle').textContent = p.cause === 'player' && p.killer ? `${p.killer} knocked you out` : 'You are down';
+      $('overTime').textContent = Net.settings.revive === 'off' ? 'You are out of this game. Watch your team.' : 'A teammate can get you back up: they hold USE beside you.';
+      $('overStats').textContent = p.selfRev > 0 ? 'Your soul pendant is glowing...' : Net.settings.revive === 'bed' ? (G.bed ? `Or wake up in your bed after ${REVIVE.bedAfter} seconds.` : 'You have no bed to wake up in.') : '';
+    } else if (!G.teamOver) {
+      // nobody is left standing
+      G.teamOver = true;
+      const out = G.friendsIn().filter((f) => f.player.escaped).length;
+      const best = Save.best(G.modeId);
+      if (G.time > best) Save.setBest(G.modeId, G.time);
+      $('overTitle').textContent = out ? (out === 1 ? 'Only one of you got out' : `${out} of you got out`) : 'Everyone is down';
+      $('overTime').textContent = `You held out ${fmtTime(G.time)} · Day ${G.day}`;
+      $('overStats').textContent = `${G.mode.name} together · ${p.stats.built} things built · ${p.stats.found} relics and tools found`;
+    }
+  }
+  if (!online) { again.textContent = 'Try again'; again.dataset.mode = 'restart'; }
+  else if (friendAlive) { again.textContent = 'Watch your team'; again.dataset.mode = 'watch'; }
+  else if (Net.role === 'host') { again.textContent = 'Play again together'; again.dataset.mode = 'restart'; }
+  else { again.textContent = 'Waiting for the host to start again...'; again.dataset.mode = 'wait'; again.disabled = true; }
   MP.refresh();
-  document.getElementById('over').classList.remove('hidden');
+  $('over').classList.remove('hidden');
 };
 // back to the main menu, alone
 G.leaveGame = async () => {
@@ -5303,6 +6119,10 @@ function computeTarget() {
 
 function handleActions() {
   for (const a of Input.actions) {
+    // quick chat: C or Enter opens it, and while it is open the number keys send a line
+    if (a === 'chat') { if (G.online() && (G.state === 'play' || G.state === 'dead')) UI.toggleChat(); continue; }
+    if (UI.chatOpen && a.startsWith('sel')) { G.chatSend(+a.slice(3)); continue; }
+    if (a === 'pause' && UI.chatOpen) { UI.toggleChat(false); continue; }
     if (a === 'pause' && UI.shopOpen) { UI.closeShop(); continue; }
     if (a === 'pause') { if (G.state === 'play') G.pause(true); else if (G.state === 'pause') G.pause(false); continue; }
     if (a === 'blur') { if (G.state === 'play') G.pause(true); continue; }
@@ -5335,9 +6155,34 @@ function update(dt) {
     else { computeTarget(); p.update(dt, Input); }
   }
   G.sleepCd -= dt; G.wakeFade = Math.max(0, G.wakeFade - dt * 0.8);
-  // in a game together the world keeps going while you pause; while you sleep it runs faster
+  // the days go by (the host keeps the days in a game together)
+  const live = playing || (G.online() && (G.state === 'dead' || G.state === 'pause'));
+  if (live && !G.mode.reverse && !(playing && G.sleep) && Net.role !== 'guest') {
+    G.dayT += dt;
+    if (G.dayT >= RESCUE.dayLen) G.newDay();
+  }
+  // online: down, waiting for help (or your soul pendant, or your bed)
+  if (G.state === 'dead' && G.online() && !p.alive && !p.escaped) {
+    p.downT += dt;
+    if (p.selfRev > 0 && (p.selfRev -= dt) <= 0) G.revive(REVIVE.selfHp, 'self');
+    const canBed = Net.settings.revive === 'bed' && !!G.bed && p.downT > REVIVE.bedAfter;
+    if (canBed !== !!UI.bedUp) { UI.bedUp = canBed; document.getElementById('btnBedUp').classList.toggle('hidden', !canBed); }
+  }
+  // online, the host: everyone still standing is lying in bed, so the night begins
+  if (G.online() && Net.role === 'host' && live && (!p.alive || (G.sleep && G.sleep.wait && G.sleep.t > 1))) {
+    const team = G.friendsIn().filter((f) => f.player.alive);
+    if ((p.alive || team.length) && team.every((f) => f.inBed)) { const day = G.day + 1; Net.edit('n', day); G.night(day); }
+  }
+  for (let i = G.bubbles.length - 1; i >= 0; i--) if ((G.bubbles[i].t += dt) > CHAT.show) G.bubbles.splice(i, 1);
+  G.daylight = Math.max(0, G.daylight - dt * 0.35);
+  for (const b of G.beds) b.hitT = Math.max(0, b.hitT - dt);
+  const L = G.ladder;
+  if (L && dist(L.x, L.y, G.cam.x, G.cam.y) < 20 * TILE && Math.random() < dt * 14) {
+    G.fx.add({ x: L.x + rr(-26, 26), y: L.y + rr(-30, 20), vx: rr(-4, 4), vy: rr(6, 18), life: rr(1.5, 3), size: rr(0.8, 1.6), col: '#eef4ff', glow: true, alpha: 0.7, drag: 0.2, fadeIn: 1 });
+  }
+  // in a game together the world keeps going while you pause; while you sleep alone it runs faster
   if (playing || G.state === 'dead' || (G.state === 'pause' && Net.role)) {
-    const reps = playing && G.sleep ? SLEEP.fast : 1;
+    const reps = playing && G.sleep && !G.sleep.wait && !G.online() ? SLEEP.fast : 1;
     for (let r = 0; r < reps && (r === 0 || G.sleep); r++) {
       for (const m of G.monsters) { if (Net.role === 'guest') m.puppet(dt); else m.update(dt); }
     }
@@ -5443,9 +6288,9 @@ function update(dt) {
   }
 
   // torch embers
-  for (const t of G.torches) if (Math.random() < dt * (t.big ? 16 : 5) && dist(t.x, t.y, G.cam.x, G.cam.y) < 20 * TILE) {
-    const sp = t.big ? 7 : 2;
-    G.fx.add({ x: t.x + rr(-sp, sp), y: t.y - (t.big ? 10 : 8), vx: rr(-12, 12), vy: rr(-30, -10) * (t.big ? 1.5 : 1), life: rr(0.6, 1.4), size: t.big ? 1.5 : 1.2, col: '#ffb060', glow: true, drag: 1 });
+  for (const t of G.torches) if (t.kind !== 'lantern' && Math.random() < dt * (t.big ? 16 : t.kind === 'campfire' ? 11 : 5) && dist(t.x, t.y, G.cam.x, G.cam.y) < 20 * TILE) {
+    const big = t.kind !== 'torch', sp = t.big ? 7 : big ? 5 : 2;
+    G.fx.add({ x: t.x + rr(-sp, sp), y: t.y - (big ? 10 : 8), vx: rr(-12, 12), vy: rr(-30, -10) * (big ? 1.5 : 1), life: rr(0.6, 1.4), size: big ? 1.5 : 1.2, col: '#ffb060', glow: true, drag: 1 });
   }
   if (playing) updateProps(G.sleep ? dt * SLEEP.fast : dt);
 
@@ -5521,7 +6366,7 @@ function update(dt) {
 
   // ---- camera ----
   const look = 22;
-  const watch = !p.alive && G.spectate ? Net.friendList().find((f) => f.inGame && f.player.alive) : null;
+  const watch = !p.alive && G.spectate ? G.friendsIn().find((f) => f.player.alive) : null;
   const fp = watch ? watch.player : p;
   const tx = fp.x + Math.cos(fp.face) * look + fp.vx * 0.12, ty = fp.y + Math.sin(fp.face) * look + fp.vy * 0.12;
   if (G.state === 'menu') {
@@ -5549,6 +6394,16 @@ function updateProps(dt) {
         if (G.sleep) G.wake('bell');
         const d = dist(pr.x, pr.y, p.x, p.y);
         G.toast(d > 6 * TILE ? `Your bell is ringing, to the ${G.dirName(pr.x - p.x, pr.y - p.y)}!` : 'Your bell is ringing! It is here!', 'dread');
+      }
+    } else if (pr.kind === 'chime') {
+      // now and then it rings, and anything that hears it comes to look (in a game together the host's monsters hear it)
+      pr.cd -= dt; pr.ring = Math.max(0, pr.ring - dt);
+      if (pr.cd <= 0) {
+        pr.cd = rr(18, 26); pr.ring = 1.6;
+        const d = dist(pr.x, pr.y, p.x, p.y);
+        Sound.bell(Math.max(0.05, 0.3 * (1 - d / (30 * TILE))), clamp((pr.x - p.x) / (12 * TILE), -1, 1));
+        if (Net.role !== 'guest') G.noise(pr.x, pr.y, 30);
+        if (d < 14 * TILE) G.floats.add(pr.x, pr.y - 18, 'ting... ting...', '#f0d0a8');
       }
     } else if (pr.kind === 'basin') {
       const was = pr.fill;
@@ -5598,7 +6453,7 @@ function buildLights(view, camC) {
   const L = [], w = G.world, p = G.player;
   const vr = Math.hypot(view.x1 - view.x0, view.y1 - view.y0) / 2;
   const inView = (x, y, r) => dist(x, y, camC.x, camC.y) < vr + r;
-  const lamp = p.relics.has('lamp') ? 1.4 : 1;
+  const lamp = (p.relics.has('lamp') ? 1.4 : 1) * (G.kinNear(p) ? 1.3 : 1), wide = p.relics.has('owlfeather') ? 1.45 : 1;
   let flick = 0.96 + Math.sin(G.time * 13) * 0.02 + Math.sin(G.time * 31) * 0.02;
   if (G.blackout > 0) flick *= 0.05;
   else if ((G.near || 0) > 0 && Math.random() < 0.12 + G.near * 0.35) flick *= rr(0.12, 0.85);
@@ -5608,8 +6463,16 @@ function buildLights(view, camC) {
   } else if (p.alive) {
     const fx = p.x + Math.cos(p.face) * 5, fy = p.y + Math.sin(p.face) * 5;
     L.push({ x: p.x, y: p.y, r: 92 * lamp, i: 0.82 * flick, path: lightPath(w, { x: p.x, y: p.y, r: 92 * lamp, rays: 80, pen: 30 }, markExplored), col: [255, 205, 150], ci: 0.05 });
-    L.push({ x: fx, y: fy, r: 300 * lamp, i: 0.9 * flick, path: lightPath(w, { x: fx, y: fy, r: 300 * lamp, cone: true, dir: p.face, spread: 0.52, rays: 96, pen: 30 }, markExplored), col: [255, 228, 185], ci: 0.07 });
-    L.push({ x: fx, y: fy, r: 320 * lamp, i: 0.55 * flick, path: lightPath(w, { x: fx, y: fy, r: 320 * lamp, cone: true, dir: p.face, spread: 0.24, rays: 48, pen: 30 }), col: null });
+    L.push({ x: fx, y: fy, r: 300 * lamp, i: 0.9 * flick, path: lightPath(w, { x: fx, y: fy, r: 300 * lamp, cone: true, dir: p.face, spread: 0.52 * wide, rays: 96, pen: 30 }, markExplored), col: [255, 228, 185], ci: 0.07 });
+    L.push({ x: fx, y: fy, r: 320 * lamp, i: 0.55 * flick, path: lightPath(w, { x: fx, y: fy, r: 320 * lamp, cone: true, dir: p.face, spread: 0.24 * wide, rays: 48, pen: 30 }), col: null });
+    // the ember pick glows like a coal
+    if (p.P.glow) L.push({ x: p.x, y: p.y, r: 140, i: 0.55, path: lightPath(w, { x: p.x, y: p.y, r: 140, rays: 48, pen: 20 }, markExplored), col: [255, 120, 40], ci: 0.12 });
+  }
+  // daylight pours down the rescue ladder's shaft
+  const lad = G.ladder;
+  if (lad && inView(lad.x, lad.y, 380)) {
+    if (lad.ver !== w.version) { lad.path = lightPath(w, { x: lad.x, y: lad.y, r: 360, rays: 120, pen: 26 }); lad.ver = w.version; }
+    L.push({ x: lad.x, y: lad.y, r: 360, i: 0.95, path: lad.path, col: [190, 215, 255], ci: 0.16 });
   }
   // the survivor's lamp gives it away
   const bot = G.bot;
@@ -5626,11 +6489,11 @@ function buildLights(view, camC) {
     L.push({ x: qx, y: qy, r: 300, i: 0.85, path: lightPath(w, { x: qx, y: qy, r: 300, cone: true, dir: q.face, spread: 0.52, rays: 64, pen: 30 }), col: [255, 228, 185], ci: 0.07 });
   }
   for (const t of G.torches) {
-    const R = t.big ? 320 : 210;
+    const R = (LIGHTS[t.kind] || LIGHTS.torch).r, small = t.kind === 'torch', lan = t.kind === 'lantern';
     if (!inView(t.x, t.y, R + 10)) continue;
-    if (t.ver !== w.version) { t.path = lightPath(w, { x: t.x, y: t.y, r: R, rays: t.big ? 140 : 110, pen: 26 }); t.ver = w.version; }
-    const f = 0.88 + Math.sin(G.time * 9 + t.seed) * 0.05 + Math.sin(G.time * 23 + t.seed * 2) * 0.05;
-    L.push({ x: t.x, y: t.y, r: R * f, i: t.big ? 0.97 : 0.92, path: t.path, col: [255, 140, 50], ci: (t.big ? 0.24 : 0.17) * f });
+    if (t.ver !== w.version) { t.path = lightPath(w, { x: t.x, y: t.y, r: R, rays: R > 250 ? 140 : 110, pen: 26 }); t.ver = w.version; }
+    const f = lan ? 0.97 + Math.sin(G.time * 3 + t.seed) * 0.02 : 0.88 + Math.sin(G.time * 9 + t.seed) * 0.05 + Math.sin(G.time * 23 + t.seed * 2) * 0.05;
+    L.push({ x: t.x, y: t.y, r: R * f, i: small ? 0.92 : 0.97, path: t.path, col: lan ? [255, 196, 120] : [255, 140, 50], ci: (small ? 0.17 : lan ? 0.18 : 0.24) * f });
   }
   for (const c of G.candles) {
     if (!inView(c.x, c.y, 120)) continue;
@@ -5751,12 +6614,24 @@ function drawWorldObjects(view) {
   ctx.globalAlpha = 1;
   // torches and candles (bodies; flames are drawn after the darkness)
   // bells, wards and basins
+  // tar pits lie flat on the floor, under everything else
+  for (const pr of G.props) if (pr.kind === 'tar' && inV(pr.x, pr.y)) {
+    ctx.save(); ctx.translate(pr.x, pr.y); ctx.rotate(pr.seed);
+    ctx.drawImage(Tex.icon.b_tar, -17, -17, 34, 34);
+    ctx.restore();
+  }
+  if (G.ladder && inV(G.ladder.x, G.ladder.y, 80)) drawLadder(G.ladder);
   for (const pr of G.props) {
-    if (!inV(pr.x, pr.y)) continue;
+    if (!inV(pr.x, pr.y) || pr.kind === 'tar') continue;
     ctx.fillStyle = 'rgba(0,0,0,0.45)'; ctx.beginPath(); ctx.ellipse(pr.x + 1.5, pr.y + 8, 9, 3.5, 0, 0, TAU); ctx.fill();
     if (pr.kind === 'bed') {
-      ctx.drawImage(Tex.icon.b_bed, pr.x - 17, pr.y - 17, 34, 34);
+      const j = pr.hitT > 0 ? rr(-1.5, 1.5) : 0;
+      ctx.drawImage(Tex.icon.b_bed, pr.x - 17 + j, pr.y - 17, 34, 34);
+      // another player's bed has their colour on the blanket
+      if (pr.owner !== 'me') { const f = Net.friends.get(pr.owner); ctx.fillStyle = f ? f.suit[0] : '#5a6a7a'; ctx.globalAlpha = 0.55; ctx.fillRect(pr.x - 9 + j, pr.y - 2, 18, 12); ctx.globalAlpha = 1; }
+      if (pr.hp < BED_HP) { const r = pr.hp / BED_HP; ctx.drawImage(Tex.cracks[r < 0.3 ? 2 : r < 0.65 ? 1 : 0], pr.x - 16 + j, pr.y - 16, 32, 32); }
     } else if (pr.kind === 'basin') {
+      const was = pr.fill;
       ctx.drawImage(Tex.icon.b_basin, pr.x - 13, pr.y - 12, 26, 26);
       // empty basins show dark stone; the water rises as it fills
       ctx.globalAlpha = 1 - pr.fill;
@@ -5764,7 +6639,7 @@ function drawWorldObjects(view) {
       ctx.globalAlpha = 1;
     } else {
       ctx.save(); ctx.translate(pr.x, pr.y);
-      if (pr.kind === 'bell' && pr.ring > 0) ctx.rotate(Math.sin(G.time * 22) * 0.25 * Math.min(1, pr.ring));
+      if ((pr.kind === 'bell' || pr.kind === 'chime') && pr.ring > 0) ctx.rotate(Math.sin(G.time * (pr.kind === 'chime' ? 9 : 22)) * 0.25 * Math.min(1, pr.ring));
       ctx.drawImage(Tex.icon['b_' + pr.kind], -12, -15, 24, 24);
       ctx.restore();
     }
@@ -5773,7 +6648,9 @@ function drawWorldObjects(view) {
   if (cm && inV(cm.keeper.x, cm.keeper.y, 80)) drawKeeper(cm);
   for (const t of G.torches) {
     if (!inV(t.x, t.y)) continue;
-    if (t.big) { ctx.drawImage(Tex.icon.b_brazier, t.x - 14, t.y - 14, 28, 28); continue; }
+    if (t.kind === 'brazier') { ctx.drawImage(Tex.icon.b_brazier, t.x - 14, t.y - 14, 28, 28); continue; }
+    if (t.kind === 'lantern') { ctx.fillStyle = 'rgba(0,0,0,0.5)'; ctx.beginPath(); ctx.ellipse(t.x + 2, t.y + 5, 7, 3, 0, 0, TAU); ctx.fill(); ctx.drawImage(Tex.icon.b_lantern, t.x - 13, t.y - 22, 26, 26); continue; }
+    if (t.kind === 'campfire') { ctx.drawImage(Tex.icon.b_campfire, t.x - 15, t.y - 18, 30, 30); continue; }
     ctx.fillStyle = 'rgba(0,0,0,0.5)'; ctx.beginPath(); ctx.ellipse(t.x + 2, t.y + 3, 5, 3, 0, 0, TAU); ctx.fill();
     ctx.strokeStyle = '#4a2e16'; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(t.x, t.y + 2); ctx.lineTo(t.x, t.y - 7); ctx.stroke();
     ctx.fillStyle = '#2a2420'; ctx.fillRect(t.x - 2.5, t.y - 9, 5, 3);
@@ -5799,6 +6676,30 @@ function drawWorldObjects(view) {
     ctx.fillStyle = 'rgba(0,0,0,0.45)';
     ctx.beginPath(); ctx.ellipse(pk.x + 1, pk.y + 4, s * 0.38, s * 0.18, 0, 0, TAU); ctx.fill();
     ctx.drawImage(Tex.icon[pk.id], pk.x - s / 2, pk.y - s / 2 - pk.z - 2 + b, s, s);
+  }
+}
+
+// the rescue ladder: a pool of daylight and a rope ladder swaying down out of the dark above
+function drawLadder(L) {
+  const t = G.time, sway = Math.sin(t * 1.1) * 2;
+  const g = ctx.createRadialGradient(L.x, L.y, 0, L.x, L.y, 54);
+  g.addColorStop(0, 'rgba(225,238,255,0.38)'); g.addColorStop(1, 'rgba(200,220,255,0)');
+  ctx.fillStyle = g; ctx.beginPath(); ctx.arc(L.x, L.y, 54, 0, TAU); ctx.fill();
+  ctx.fillStyle = 'rgba(0,0,0,0.35)'; ctx.beginPath(); ctx.ellipse(L.x + 2, L.y + 12, 12, 4, 0, 0, TAU); ctx.fill();
+  // it reaches up toward you, so it widens and fades as it rises
+  const top = -46, rail = (k) => 7 + (k / top) * 7;
+  for (let y = 10; y > top; y -= 7) {
+    const k = y, a = clamp(1 - (k - 10) / (top - 10), 0.15, 1), wdt = rail(k);
+    ctx.strokeStyle = `rgba(150,112,70,${a})`; ctx.lineWidth = 2.4 - (k / top);
+    ctx.beginPath(); ctx.moveTo(L.x - wdt + sway * (k / top), L.y + k); ctx.lineTo(L.x + wdt + sway * (k / top), L.y + k); ctx.stroke();
+  }
+  ctx.strokeStyle = '#b4895a'; ctx.lineWidth = 1.6;
+  for (const sd of [-1, 1]) { ctx.beginPath(); ctx.moveTo(L.x + sd * 7, L.y + 12); ctx.quadraticCurveTo(L.x + sd * 10 + sway * 0.5, L.y - 20, L.x + sd * 14 + sway, L.y + top); ctx.stroke(); }
+  // you are climbing it
+  const p = G.player;
+  if (p.climbT > 0) {
+    ctx.strokeStyle = 'rgba(235,245,255,0.95)'; ctx.lineWidth = 2.5;
+    ctx.beginPath(); ctx.arc(L.x, L.y, 20, -Math.PI / 2, -Math.PI / 2 + (p.climbT / RESCUE.climb) * TAU); ctx.stroke();
   }
 }
 
@@ -5869,7 +6770,14 @@ function drawEmissive(view) {
     ctx.fillStyle = 'rgba(255,250,210,0.95)';
     ctx.beginPath(); ctx.ellipse(x, y - 0.8 * size, 1.1 * size, 2 * size * f, 0, 0, TAU); ctx.fill();
   };
-  for (const tc of G.torches) if (tc.x > view.x0 - 30 && tc.x < view.x1 + 30 && tc.y > view.y0 - 30 && tc.y < view.y1 + 30) flame(tc.x, tc.y - (tc.big ? 6 : 10), tc.big ? 1.9 : 1.1, tc.seed);
+  for (const tc of G.torches) {
+    if (tc.x < view.x0 - 30 || tc.x > view.x1 + 30 || tc.y < view.y0 - 30 || tc.y > view.y1 + 30) continue;
+    if (tc.kind === 'lantern') {
+      const g = ctx.createRadialGradient(tc.x, tc.y - 13, 0, tc.x, tc.y - 13, 14);
+      g.addColorStop(0, 'rgba(255,236,170,0.8)'); g.addColorStop(1, 'rgba(255,190,90,0)');
+      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(tc.x, tc.y - 13, 14, 0, TAU); ctx.fill();
+    } else flame(tc.x, tc.y - (tc.kind === 'brazier' ? 6 : tc.kind === 'campfire' ? 8 : 10), tc.kind === 'brazier' ? 1.9 : tc.kind === 'campfire' ? 1.5 : 1.1, tc.seed);
+  }
   // the ward's eyes glow faintly; a ringing bell flashes
   for (const pr of G.props) {
     if (pr.x < view.x0 - 30 || pr.x > view.x1 + 30 || pr.y < view.y0 - 30 || pr.y > view.y1 + 30) continue;
@@ -5983,7 +6891,8 @@ function render() {
   if (G.bot && G.bot.alive && G.bot.x > view.x0 - 30 && G.bot.x < view.x1 + 30 && G.bot.y > view.y0 - 30 && G.bot.y < view.y1 + 30) G.bot.draw(ctx);
   for (const m of G.monsters) if (m.x > view.x0 - 110 && m.x < view.x1 + 110 && m.y > view.y0 - 110 && m.y < view.y1 + 110) m.draw(ctx);
   if (G.player.alive) G.player.draw(ctx);
-  for (const f of Net.friendList()) if (f.inGame && f.player.alive) f.player.draw(ctx);
+  else if (G.online() && !G.player.escaped && !G.player.hunter) G.player.drawDown(ctx);
+  for (const f of G.friendsIn()) { if (f.player.alive) f.player.draw(ctx); else if (!f.player.escaped) f.player.drawDown(ctx); }
 
   // party mode and reverse (the monster sees everything): no darkness at all
   const lights = buildLights(view, cam);
@@ -5998,6 +6907,12 @@ function render() {
   drawEmissive(view);
   drawScent();
   Net.drawTags(ctx);
+  drawBubbles();
+  const rv = G.player.reviving;
+  if (rv && G.player.reviveT > 0) {
+    ctx.strokeStyle = 'rgba(170,220,255,0.95)'; ctx.lineWidth = 2.5;
+    ctx.beginPath(); ctx.arc(rv.player.x, rv.player.y, 22, -Math.PI / 2, -Math.PI / 2 + (G.player.reviveT / REVIVE.time) * TAU); ctx.stroke();
+  }
   G.fx.draw(ctx, true, view);
   drawTarget();
   G.floats.draw(ctx);
@@ -6032,12 +6947,29 @@ function render() {
       }
       if (a2 > 0) {
         ctx.globalAlpha = a2; ctx.fillStyle = '#e8dccb'; ctx.font = `600 ${Math.round(40 * u)}px Georgia, serif`;
-        ctx.fillText(`Day ${G.day + 1}`, W / 2, H / 2);
+        ctx.fillText(`Day ${G.sleep.night ? Math.max(G.day, G.sleep.night) : G.day + 1}`, W / 2, H / 2);
       }
       ctx.globalAlpha = 1; ctx.textAlign = 'start'; ctx.textBaseline = 'alphabetic';
     }
   }
+  if (G.daylight > 0.01) { ctx.fillStyle = `rgba(235,242,255,${Math.min(1, G.daylight) * 0.85})`; ctx.fillRect(0, 0, W, H); }
   if (G.scare > 0.03) tearScreen(G.scare);
+}
+
+// chat lines float over the head of whoever sent them
+function drawBubbles() {
+  if (!G.bubbles.length) return;
+  ctx.font = '600 8px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  for (const b of G.bubbles) {
+    const q = b.who, a = clamp(Math.min(b.t / 0.15, (CHAT.show - b.t) / 0.4), 0, 1);
+    if (!q || (!q.alive && q.escaped)) continue;
+    const wd = ctx.measureText(b.text).width + 10, x = q.x, y = q.y - 30;
+    ctx.globalAlpha = a;
+    ctx.fillStyle = 'rgba(14,12,10,0.85)'; ctx.beginPath(); ctx.roundRect(x - wd / 2, y - 7, wd, 14, 5); ctx.fill();
+    ctx.beginPath(); ctx.moveTo(x - 3, y + 7); ctx.lineTo(x, y + 11); ctx.lineTo(x + 3, y + 7); ctx.fill();
+    ctx.fillStyle = q === G.player ? '#ffe2b0' : '#d8ecff'; ctx.fillText(b.text, x, y + 0.5);
+  }
+  ctx.globalAlpha = 1; ctx.textAlign = 'start'; ctx.textBaseline = 'alphabetic';
 }
 
 // ---------- loop ----------
@@ -6065,7 +6997,7 @@ function startGame(fresh) {
   Sound.setMuffled(false);
   G.state = 'play';
   UI.dirty = true;
-  G.toast(Net.role ? 'Stay close to your friend. It hunts whoever is nearest.' : G.mode.reverse ? (Input.isTouch ? 'You are the monster. Find the survivor (blue on your map) and catch it. Hold SMASH at its walls.' : 'You are the monster. Find the survivor (blue on your map) and catch it. Shift runs, hold F or right click to smash its walls.') : 'Find water, food and better tools. Do not let it catch you.', '');
+  G.toast(Net.role ? `Stay close to your team: it hunts whoever is nearest. Press ${Input.isTouch ? 'Chat' : 'C'} for quick chat. Hold on until day ${RESCUE.day} for the rescue ladder.` : G.mode.reverse ? (Input.isTouch ? 'You are the monster. Find the survivor (blue on your map) and catch it. Hold SMASH at its walls.' : 'You are the monster. Find the survivor (blue on your map) and catch it. Shift runs, hold F or right click to smash its walls.') : `Find water, food and better tools. Hold on until day ${RESCUE.day}: a rescue ladder will drop down.`, '');
   if (G.camp && !G.mode.reverse) setTimeout(() => { if (G.state === 'play') G.toast(`Firelight to the ${G.dirName(G.camp.x - G.player.x, G.camp.y - G.player.y)}: the cave man's camp is on your map.`, ''); }, 3500);
   G.spectate = false;
   MP.refresh();
@@ -6105,6 +7037,7 @@ async function boot() {
     G.wantTut = true; startGame(false);
   });
   document.getElementById('btnResume').addEventListener('click', () => G.pause(false));
+  document.getElementById('btnBedUp').addEventListener('click', () => G.revive(REVIVE.bedHp, 'bed'));
   document.getElementById('btnRestart').addEventListener('click', () => startGame(true));
   document.getElementById('btnAgain').addEventListener('click', (e) => {
     const mode = e.currentTarget.dataset.mode;
@@ -6112,7 +7045,7 @@ async function boot() {
     else if (mode !== 'wait') startGame(true);
   });
   MP.init();
-  if (!MULTIPLAYER && document.getElementById('btnFriend')) document.getElementById('btnFriend').classList.add('hidden');
+  if (document.getElementById('btnFriend')) document.getElementById('btnFriend').classList.toggle('hidden', !MULTIPLAYER);
   requestAnimationFrame(frame);
   await LoadUI.paint(); // one frame of the cave behind the menu, then the loading screen fades away
   LoadUI.finish();

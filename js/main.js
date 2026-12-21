@@ -13,7 +13,10 @@ const G = {
   nextSpawn: 300, monsterCount: 0, target: null, lights: [], glowTiles: [],
   toast(t, k) { UI.toast(t, k); },
   modeId: 'medium', mode: MODES.medium, buffs: {}, camp: null, campMask: null,
+  beds: [], bed: null, ladder: null, day: 1, dayT: 0, bubbles: [],
 };
+// playing together online right now
+G.online = () => !!Net.role && Net.phase === 'play';
 // the difficulty you last played
 G.loadMode = () => { const m = Save.data.mode; if (MODES[m]) { G.modeId = m; G.mode = MODES[m]; } };
 G.loadMode();
@@ -59,7 +62,8 @@ function newGame(seed) {
   G.monsters = []; G.critters = []; G.bot = null; G.buffs = {}; G.camp = null; G.campMask = null; G.pickups = []; G.torches = []; G.traps = []; G.flares = []; G.candles = []; G.decals = []; G.props = [];
   G.fx = new Particles(); G.floats = new FloatTexts();
   G.time = 0; G.shake = 0; G.flash = 0; G.pulse = 0; G.scare = 0; G.punch = 0; G.blackout = 0; G.phantomT = rr(14, 24); G.phantoms = []; G.nextSpawn = 300; G.monsterCount = 0; G.warned = false;
-  G.bed = null; G.day = 1; G.sleep = null; G.sleepCd = 0; G.wakeFade = 0;
+  G.bed = null; G.beds = []; G.day = 1; G.dayT = 0; G.ladder = null; G.bubbles = []; G.teamOver = false; G.daylight = 0;
+  G.sleep = null; G.sleepCd = 0; G.wakeFade = 0;
   G.cam.x = G.player.x; G.cam.y = G.player.y;
   populate(gen);
   setupMode(gen);
@@ -101,9 +105,9 @@ function setupMode(gen) {
     for (let dy = -R; dy <= R; dy++) for (let dx = -R; dx <= R; dx++) if (Math.hypot(dx, dy) < CAMP.r + 0.5 && w.inb(cp.x + dx, cp.y + dy)) G.campMask[(cp.y + dy) * w.w + cp.x + dx] = 1;
     for (let k = 0; k < 7; k++) {
       const a = (k / 7) * TAU + 0.3, tx = Math.round(cp.x + Math.cos(a) * (CAMP.r - 0.9)), ty = Math.round(cp.y + Math.sin(a) * (CAMP.r - 0.9));
-      if (w.get(tx, ty) === T.FLOOR) G.torches.push({ x: tx * TILE + 16, y: ty * TILE + 16, big: false, seed: Math.random() * 100, path: null, ver: -1, camp: true });
+      if (w.get(tx, ty) === T.FLOOR) G.torches.push({ x: tx * TILE + 16, y: ty * TILE + 16, kind: 'torch', big: false, seed: Math.random() * 100, path: null, ver: -1, camp: true });
     }
-    G.torches.push({ x: cx, y: cy + 58, big: true, seed: Math.random() * 100, path: null, ver: -1, camp: true }); // his campfire
+    G.torches.push({ x: cx, y: cy + 58, kind: 'brazier', big: true, seed: Math.random() * 100, path: null, ver: -1, camp: true }); // his campfire
     G.pickups = G.pickups.filter((pk) => !G.inCamp(pk.x, pk.y, 10));
     G.restock();
   }
@@ -241,7 +245,7 @@ function populate(gen) {
 
   // unique tools and relics, deeper = better
   const spots = [...gen.rooms.slice(1, -1).map((r) => ({ x: r.cx, y: r.cy, d: r.d })), ...gen.deadEnds].sort((a, b) => a.d - b.d);
-  const uniques = UNIQUE_DEPTH;
+  const online = G.online(), uniques = UNIQUE_DEPTH.filter(([id]) => online || !ITEMS[id].online);
   const copies = Math.max(3, Math.round(A * 1.4)); // tools and relics: plenty of chances to find each one
   for (let c = 0; c < copies; c++) for (const [id, f0] of uniques) {
     const f = f0 * (0.45 + 0.55 * c / (copies - 1)) + (rng() - 0.5) * 0.06;
@@ -271,7 +275,7 @@ function populate(gen) {
   for (let k = 0; k < n(95); k++) {
     const o = randOpen(6);
     let [id, n] = rollLoot(LOOT_GROUND, rng);
-    if ((id === 'iron' && o.d < 30) || (id === 'crystal' && o.d < 60) || (id === 'gold' && o.d < 22) || (id === 'medkit' && o.d < 25)) [id, n] = ['wood', 2];
+    if ((id === 'iron' && o.d < 30) || (id === 'crystal' && o.d < 60) || (id === 'gold' && o.d < 22) || (id === 'medkit' && o.d < 25) || (id === 'copper' && o.d < 14)) [id, n] = ['wood', 2];
     G.pickups.push(mkPickup(id, n, o.x * TILE + rr(8, 24), o.y * TILE + rr(8, 24)));
   }
   for (const de of gen.deadEnds) {
@@ -318,7 +322,8 @@ function populate(gen) {
     const [id, n] = rollLoot(LOOT_CRATE, rng);
     G.pickups.push(mkPickup(id, n, o.x * TILE + 16 + rr(-10, 10), o.y * TILE + 16 + rr(-10, 10)));
     if (rng() < 0.65) {
-      const u = UNIQUE_ORDER[Math.floor(rng() * rng() * UNIQUE_ORDER.length)];
+      const list = UNIQUE_ORDER.filter((id) => online || !ITEMS[id].online);
+      const u = list[Math.floor(rng() * rng() * list.length)];
       const pk = mkPickup(u, 1, o.x * TILE + 16 + rr(-10, 10), o.y * TILE + 16 + rr(-10, 10)); pk.unique = true; pk.glow = false;
       G.pickups.push(pk);
     }
@@ -356,8 +361,239 @@ G.objectAt = (tx, ty) => {
   const inT = (o) => Math.floor(o.x / TILE) === tx && Math.floor(o.y / TILE) === ty;
   return G.torches.some(inT) || G.traps.some(inT) || G.candles.some(inT) || G.props.some(inT);
 };
-// big = a brazier: more light, and it keeps the monster further off
-G.addTorch = (x, y, big) => { G.torches.push({ x, y, big: !!big, seed: Math.random() * 100, path: null, ver: -1 }); Net.edit('t', x, y, big ? 1 : 0); };
+// lights you build: a torch, a lantern, a brazier or a campfire (see LIGHTS)
+G.addTorch = (x, y, kind = 'torch') => {
+  if (!LIGHTS[kind]) kind = 'torch';
+  G.torches.push({ x, y, kind, big: kind === 'brazier', seed: Math.random() * 100, path: null, ver: -1 });
+  Net.edit('t', x, y, LIGHT_KINDS.indexOf(kind));
+};
+// bells, wards, basins, tar pits and decoy chimes
+const PROP_KINDS = ['bell', 'ward', 'basin', 'tar', 'chime'];
+G.addProp = (kind, x, y) => {
+  if (!PROP_KINDS.includes(kind)) return;
+  G.props.push({ kind, x, y, cd: kind === 'chime' ? 8 : 0, ring: 0, fill: 0, seed: Math.random() * 10 });
+  Net.edit('o', PROP_KINDS.indexOf(kind), x, y);
+};
+G.inTar = (x, y) => { for (const pr of G.props) if (pr.kind === 'tar' && Math.abs(pr.x - x) < 16 && Math.abs(pr.y - y) < 16) return true; return false; };
+G.nearFire = (x, y) => { for (const t of G.torches) if (t.kind === 'campfire' && dist(t.x, t.y, x, y) < 2.4 * TILE) return true; return false; };
+
+// ---------- beds: one for each player; a broken bed drops what it was made of ----------
+const BED_COST = BUILDS.find((b) => b.id === 'b_bed').cost;
+G.placeBed = (x, y, owner, id) => {
+  const b = { kind: 'bed', x, y, owner: owner || 'me', id: id || `${Net.me || 'me'}:${Math.floor(Math.random() * 1e9)}`, hp: BED_HP, hitT: 0, seed: Math.random() * 10 };
+  G.props.push(b); G.beds.push(b);
+  if (!owner) { G.bed = b; Net.edit('B', b.id, Math.round(x), Math.round(y)); }
+  UI.dirty = true;
+  return b;
+};
+G.removeBed = (b) => {
+  G.props = G.props.filter((o) => o !== b);
+  G.beds = G.beds.filter((o) => o !== b);
+  if (G.bed === b) { G.bed = null; if (G.sleep) G.wake('bed'); }
+  UI.dirty = true;
+};
+// by: 'monster' (it smashed it here), 'remote' (it happened in another player's game: they drop the things)
+G.breakBed = (b, by) => {
+  if (!G.beds.includes(b)) return;
+  const mine = b === G.bed, p = G.player;
+  G.removeBed(b);
+  if (by !== 'remote') { G.dropItems(BED_COST, b.x, b.y); Net.edit('X', b.id, 0); }
+  G.fx.burst(22, () => { const a = Math.random() * TAU, v = rr(40, 170); return { x: b.x, y: b.y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, vz: rr(40, 140), g: 300, bounce: 0.3, life: rr(0.8, 1.6), size: rr(2, 4), col: '#7a5230', shape: 's', vr: rr(-10, 10), drag: 1.2 }; });
+  G.fx.burst(16, () => ({ x: b.x + rr(-8, 8), y: b.y + rr(-8, 8), vx: rr(-40, 40), vy: rr(-40, 40), life: rr(1.2, 2.2), size: rr(2, 3), size2: rr(4, 7), col: '#e8e4dc', alpha: 0.6, drag: 1.5 }));
+  const d = dist(b.x, b.y, p.x, p.y), vol = clamp(1 - d / (24 * TILE), 0.08, 1);
+  Sound.breakTile('wood', vol, clamp((b.x - p.x) / (9 * TILE), -1, 1));
+  addDecal('pebbles', b.x, b.y, 28, Math.random() * TAU, 1);
+  if (mine) G.toast('It wrecked your bed! Its silk and pelts lie where it stood.', 'warn');
+};
+// your own bed, packed up: everything it was made of goes back in your pack
+G.packBed = () => {
+  const b = G.bed;
+  if (!b || G.sleep) return;
+  G.removeBed(b);
+  Net.edit('X', b.id, 1);
+  for (const k in BED_COST) G.player.give(k, BED_COST[k]);
+  Sound.build('wood');
+  G.floats.add(b.x, b.y - 12, 'bed packed up', '#ffd890');
+  G.toast('You packed up your bed. Build it again wherever you like.', 'gold');
+};
+
+// things that fall on the ground for anyone to pick up (online, everyone sees them)
+G.dropSeq = 0;
+G.dropItems = (items, x, y) => {
+  const w = G.world;
+  for (const id in items) {
+    const n = items[id];
+    if (!(n > 0) || !ITEMS[id]) continue;
+    let px = x, py = y;
+    for (let k = 0; k < 6; k++) {
+      const a = Math.random() * TAU, r = rr(4, 15), qx = x + Math.cos(a) * r, qy = y + Math.sin(a) * r;
+      if (!w.solid(Math.floor(qx / TILE), Math.floor(qy / TILE))) { px = qx; py = qy; break; }
+    }
+    const pk = mkPickup(id, n, px, py);
+    pk.uid = `${Net.me || 'me'}#${++G.dropSeq}`;
+    pk.vz = rr(60, 110); pk.z = 1;
+    G.pickups.push(pk);
+    Net.edit('d', pk.uid, id, n, Math.round(px), Math.round(py));
+  }
+};
+
+// ---------- playing together: teammates near you ----------
+G.friendsIn = () => Net.friendList().filter((f) => f.inGame);
+G.hearthNear = (p) => {
+  if (!G.online()) return false;
+  for (const f of G.friendsIn()) { const q = f.player; if (q.alive && dist(q.x, q.y, p.x, p.y) < 6 * TILE && (p.relics.has('hearth') || q.relics.has('hearth'))) return true; }
+  return false;
+};
+G.kinNear = (p) => {
+  if (!G.online()) return false;
+  for (const f of G.friendsIn()) { const q = f.player; if (q.alive && dist(q.x, q.y, p.x, p.y) < 8 * TILE && (p.relics.has('kinlamp') || q.relics.has('kinlamp'))) return true; }
+  return false;
+};
+// a teammate who is down, close enough to help up
+G.downFriendNear = (x, y) => {
+  if (!G.online() || Net.settings.revive === 'off') return null;
+  // the one you are already helping up counts from a little further away
+  const cur = G.player && G.player.reviving;
+  for (const f of G.friendsIn()) { const q = f.player; if (!q.alive && !q.escaped && dist(q.x, q.y, x, y) < (f === cur ? 56 : 44)) return f; }
+  return null;
+};
+// a teammate right in front of you (for hitting)
+G.friendInFront = (p) => {
+  for (const f of G.friendsIn()) {
+    const q = f.player;
+    if (!q.alive) continue;
+    const d = dist(q.x, q.y, p.x, p.y);
+    if (d < 38 && (d < 16 || Math.abs(angDiff(p.face, Math.atan2(q.y - p.y, q.x - p.x))) < 1.1)) return f;
+  }
+  return null;
+};
+G.hitFriend = (f) => {
+  const p = G.player, q = f.player, dmg = PVP.dmg + p.H.tier * PVP.perTier;
+  Net.edit('h', f.peer, dmg, Math.round(p.x), Math.round(p.y));
+  Sound.bash(); G.shake = Math.max(G.shake, 3);
+  G.fx.burst(10, () => ({ x: q.x, y: q.y, vx: rr(-120, 120), vy: rr(-120, 120), life: rr(0.2, 0.4), size: 1.3, col: '#ffd27a', glow: true, shape: 'l', drag: 4 }));
+  const a = Math.atan2(q.y - p.y, q.x - p.x); q.x += Math.cos(a) * 6; q.y += Math.sin(a) * 6; // a small shove until their own position arrives
+  p.face = a;
+  G.noise(p.x, p.y, 8);
+};
+G.reviveFriend = (f) => {
+  Net.edit('r', f.peer, G.player.relics.has('rope') ? REVIVE.ropeHp : REVIVE.hp);
+  Sound.saved();
+  G.toast(`You got ${f.name} back up!`, 'gold');
+  f.player.alive = true; // until their own update arrives
+};
+// you went down in a game together: your things follow the host's choice, and you wait for help
+G.fall = () => {
+  const p = G.player, set = Net.settings;
+  if (set.items !== 'keep') {
+    const loot = p.takeLoot();
+    if (Object.keys(loot).length) {
+      let give = null, bd = Infinity;
+      if (set.items === 'give') for (const f of G.friendsIn()) { const q = f.player, d = dist(q.x, q.y, p.x, p.y); if (q.alive && d < bd) { bd = d; give = f; } }
+      if (give) { Net.edit('g', give.peer, ...Object.entries(loot).flat()); G.toast(`Your things went to ${give.name}.`, ''); }
+      else G.dropItems(loot, p.x, p.y);
+    }
+  }
+  if (p.relics.has('soulbond')) { p.relics.delete('soulbond'); p.selfRev = REVIVE.selfAfter; G.toast('Your soul pendant starts to glow...', 'gold'); }
+  G.sleep = null; G.spectate = false;
+  G.state = 'dead';
+  Sound.setTension(0);
+  Net.send();
+  UI.dirty = true;
+  setTimeout(() => { if (!p.alive && !p.escaped && G.state === 'dead') G.showOver(); }, 1300);
+};
+// back on your feet: how = 'team' (a teammate helped you up), 'bed' or 'self' (the soul pendant)
+G.revive = (hp, how, by) => {
+  const p = G.player;
+  if (p.alive || p.escaped || !G.online()) return;
+  if (how === 'bed') { if (!G.bed) return; p.x = G.bed.x; p.y = G.bed.y + 6; G.cam.x = p.x; G.cam.y = p.y; }
+  p.alive = true; p.hp = hp; p.invuln = 2.5; p.lastHurt = G.time; p.selfRev = 0; p.downT = 0; p.hurtT = 0;
+  p.hunger = Math.max(p.hunger, 25); p.thirst = Math.max(p.thirst, 25);
+  G.state = 'play'; G.spectate = false; G.teamOver = false;
+  document.getElementById('over').classList.add('hidden');
+  UI.bedUp = false; document.getElementById('btnBedUp').classList.add('hidden');
+  Sound.saved();
+  G.toast(how === 'bed' ? 'You wake up in your bed.' : how === 'self' ? 'Your soul pendant pulls you back up!' : `${by || 'A teammate'} got you back up!`, 'gold');
+  Net.send();
+  UI.dirty = true;
+};
+
+// ---------- days and the rescue ladder ----------
+G.newDay = (day, slept) => {
+  if (G.mode.reverse) return;
+  const next = day || G.day + 1;
+  if (next <= G.day) return; // this day already came (in a game together the host's day may arrive first)
+  G.day = next; G.dayT = 0;
+  if (!slept) G.toast(G.day >= RESCUE.day ? `Day ${G.day}.` : `Day ${G.day}. Hold on: a rescue ladder comes on day ${RESCUE.day}.`, 'gold');
+  if (G.day >= RESCUE.day && !G.ladder) G.dropLadder();
+  UI.dirty = true;
+};
+// where the ladder comes down: a far cavern, the same one in every player's game
+G.ladderSpot = () => {
+  const w = G.world, rng = makeRng(G.seed * 3 + 17);
+  const rooms = G.gen.rooms.filter((r) => !r.camp && r.d > 50 && r.d < Infinity).sort((a, b) => a.d - b.d);
+  const far = rooms.slice(Math.floor(rooms.length * 0.4));
+  const r = far[Math.floor(rng() * far.length)] || G.gen.rooms[G.gen.rooms.length - 1];
+  for (let k = 0; k <= 4; k++) for (let dy = -k; dy <= k; dy++) for (let dx = -k; dx <= k; dx++) {
+    if (w.get(r.cx + dx, r.cy + dy) === T.FLOOR) return { x: (r.cx + dx) * TILE + 16, y: (r.cy + dy) * TILE + 16 };
+  }
+  return { x: r.cx * TILE + 16, y: r.cy * TILE + 16 };
+};
+G.dropLadder = () => {
+  if (G.ladder || G.mode.reverse) return;
+  const s = G.ladderSpot(), p = G.player;
+  G.ladder = { x: s.x, y: s.y, path: null, ver: -1 };
+  Sound.rumble(0.7, 0); G.shake = Math.max(G.shake, 6);
+  setTimeout(() => Sound.wake(), 700);
+  G.toast(`A rescue ladder dropped down to the ${G.dirName(s.x - p.x, s.y - p.y)}! Find it and climb out.`, 'gold');
+  setTimeout(() => { if (G.state === 'play') G.toast('They heard it too...', 'dread'); }, 3800);
+  // they wake and go to see
+  if (Net.role !== 'guest') for (const m of G.monsters) {
+    if (m.state === 'dormant') m.wakeAt = Math.min(m.wakeAt, G.time + 4);
+    else if (m.state !== 'hunt' && m.state !== 'stare') { m.setState('search'); m.target.x = s.x + rr(-3, 3) * TILE; m.target.y = s.y + rr(-3, 3) * TILE; }
+  }
+  UI.dirty = true;
+};
+// up the ladder and out: you won
+G.escape = () => {
+  const p = G.player;
+  if (!p.alive || p.escaped || G.state !== 'play') return;
+  p.escaped = true; p.alive = false; p.climbT = 0;
+  G.state = 'dead'; G.sleep = null; G.daylight = 1;
+  Sound.setTension(0); Sound.wake(); Sound.saved();
+  const fastest = Save.escape(G.modeId), isBest = !fastest || G.time < fastest;
+  if (isBest) Save.setEscape(G.modeId, G.time);
+  if (G.time > Save.best(G.modeId)) Save.setBest(G.modeId, G.time);
+  Net.send();
+  setTimeout(() => {
+    document.getElementById('overTitle').textContent = 'You climbed out!';
+    document.getElementById('overTime').textContent = `Escaped on day ${G.day} after ${fmtTime(G.time)}`;
+    document.getElementById('overStats').textContent = `${G.mode.name} · ${p.stats.built} things built · ${p.stats.mined} tiles dug · ${p.stats.found} relics and tools found` +
+      (isBest ? ' · Fastest escape!' : ` · Fastest escape ${fmtTime(fastest)}`);
+    G.showOver();
+  }, 1500);
+};
+
+// ---------- quick chat (online): only the lines in CHAT_LINES can be sent ----------
+G.chatRate = { last: -99, times: [] };
+G.chatSend = (i) => {
+  if (!G.online() || !CHAT_LINES[i]) return;
+  const now = performance.now() / 1000, c = G.chatRate;
+  c.times = c.times.filter((t) => now - t < CHAT.burstT);
+  if (now - c.last < CHAT.gap || c.times.length >= CHAT.burst) { G.toast('Wait a moment before the next message', 'warn'); return; }
+  c.last = now; c.times.push(now);
+  Net.say(i);
+  G.showChat(G.player, 'You', i);
+  UI.toggleChat(false);
+};
+G.showChat = (who, name, i) => {
+  if (!CHAT_LINES[i]) return;
+  if (who !== G.player && UI.chatHidden) return;
+  G.bubbles = G.bubbles.filter((b) => b.who !== who);
+  G.bubbles.push({ who, text: CHAT_LINES[i], t: 0 });
+  UI.chatLine(name, CHAT_LINES[i], who === G.player);
+  Sound.clink();
+};
 // a bone ward bursts: it throws the monster back and stuns it
 G.burstWard = (i, m) => {
   const pr = G.props[i], p = G.player;
@@ -390,41 +626,62 @@ G.trySleep = () => {
   if (G.monsters.some((m) => m.state !== 'dormant' && dist(m.x, m.y, p.x, p.y) < 16 * TILE)) return no('You cannot sleep. It is too close.');
   if (p.hunger < SLEEP.need) return no('You are too hungry to sleep. Eat something first.');
   if (p.thirst < SLEEP.need) return no('You are too thirsty to sleep. Drink something first.');
-  G.sleep = { t: 0, hp0: p.hp, h0: p.hunger, w0: p.thirst, dream: DREAMS[Math.floor(Math.random() * DREAMS.length)] };
+  const wait = G.online();
+  G.sleep = { t: 0, wait, hp0: p.hp, h0: p.hunger, w0: p.thirst, dream: DREAMS[Math.floor(Math.random() * DREAMS.length)] };
   p.x = G.bed.x; p.y = G.bed.y; p.vx = p.vy = p.kx = p.ky = 0; p.face = -Math.PI / 2; p.mineIdx = -1;
-  Sound.setMuffled(true); Sound.sleep();
+  if (wait) G.toast('You lie down. The night passes when everyone still standing is in bed. Move to get up.', '');
+  else { Sound.setMuffled(true); Sound.sleep(); }
   UI.dirty = true;
+};
+// online: everyone is in bed, the night begins (day = the day you wake up to)
+G.night = (day) => {
+  const s = G.sleep, p = G.player;
+  if (s && s.wait) {
+    s.wait = false; s.t = 0; s.night = day; s.hp0 = p.hp; s.h0 = p.hunger; s.w0 = p.thirst;
+    Sound.setMuffled(true); Sound.sleep();
+  } else if (!s && day > G.day) G.newDay(day);
 };
 // a night passes in a few seconds; the world runs faster meanwhile, so it can still find you
 function sleepTick(dt) {
   const s = G.sleep, p = G.player;
   s.t += dt;
+  if (s.wait) {
+    // lying in bed, waiting for the others: moving gets you up, it coming close wakes you
+    p.vx = p.vy = 0;
+    if (Math.hypot(Input.move.x, Input.move.y) > 0.5 || Input.usePressed) G.wake('up');
+    else if (G.monsters.some((m) => m.state !== 'dormant' && dist(m.x, m.y, p.x, p.y) < 6 * TILE)) G.wake('near');
+    return;
+  }
   const k = clamp(s.t / SLEEP.dur, 0, 1);
   p.hp = Math.max(p.hp, lerp(s.hp0, 100, k));
   p.hunger = Math.max(0, s.h0 - SLEEP.hunger * k);
   p.thirst = Math.max(0, s.w0 - SLEEP.thirst * k);
   p.vx = p.vy = 0; p.stam = 100; p.exhausted = false;
-  G.time += dt * (SLEEP.fast - 1);
+  if (!G.online()) G.time += dt * (SLEEP.fast - 1); // together, time can't hurry for one player
   // you wake when it gets close, so walls around your bed buy you time to run
   if (G.monsters.some((m) => m.state !== 'dormant' && dist(m.x, m.y, p.x, p.y) < 6 * TILE)) G.wake('near');
   else if (s.t >= SLEEP.dur) G.wake(false);
 }
 // why: 'attack', 'near' or 'bell' cut the night short (no new day); nothing = you slept the night through
 G.wake = (why) => {
-  const p = G.player;
-  if (!G.sleep) return;
-  G.sleep = null; G.sleepCd = 2; G.wakeFade = why ? 0.45 : 1;
+  const p = G.player, s = G.sleep;
+  if (!s) return;
+  G.sleep = null; G.sleepCd = 2;
+  if (why === 'up') { UI.dirty = true; return; } // got up before the night began
+  G.wakeFade = why ? 0.45 : 1;
   Sound.setMuffled(G.state === 'pause');
   if (why) {
-    G.toast({ attack: 'You wake to claws! RUN!', near: 'You jolt awake. Something is right outside!', bell: 'Your bell woke you. It is coming!', bite: 'Something bit you awake!' }[why], 'dread');
+    const msg = { attack: 'You wake to claws! RUN!', near: 'You jolt awake. Something is right outside!', bell: 'Your bell woke you. It is coming!', bite: 'Something bit you awake!', bed: 'Your bed is wrecked! RUN!' }[why];
+    if (msg && !(s.wait && why === 'near')) G.toast(msg, 'dread');
+    else if (msg) G.toast('You get up. Something is right outside!', 'dread');
     G.scare = Math.max(G.scare, why === 'attack' ? 0.6 : 0.3);
     G.shake = Math.max(G.shake, 4);
   } else {
-    G.day++;
     p.hp = 100;
-    G.toast(`Day ${G.day}. You feel rested, but hungry and thirsty.`, 'gold');
+    G.toast(`Day ${s.night ? Math.max(G.day, s.night) : G.day + 1}. You feel rested, but hungry and thirsty.`, 'gold');
     Sound.wake();
-    G.resetMonsters();
+    G.newDay(s.night, true);
+    if (Net.role !== 'guest') G.resetMonsters();
     G.restock();
     if (G.monsters.length) setTimeout(() => { if (G.state === 'play') G.toast('Its tracks lead far away. It lost your trail while you slept.', ''); }, 1800);
   }
@@ -490,7 +747,7 @@ G.throwFlare = (p) => {
 };
 // a random tool or relic you don't own yet, the weaker ones more likely
 G.rollUnique = () => {
-  const p = G.player, list = UNIQUE_ORDER.filter((id) => !p.owns(id));
+  const p = G.player, online = G.online(), list = UNIQUE_ORDER.filter((id) => !p.owns(id) && (online || !ITEMS[id].online));
   if (!list.length) return null;
   let tot = 0;
   const wts = list.map((id) => { const v = 1 / (1 + UNIQUE_ORDER.indexOf(id) * 0.18); tot += v; return v; });
@@ -503,7 +760,7 @@ G.spawnPickup = (id, n, x, y, pop) => {
   if (pop) { const a = Math.random() * TAU; pk.vx = Math.cos(a) * rr(30, 70); pk.vy = Math.sin(a) * rr(30, 70); pk.vz = rr(80, 140); pk.z = 2; }
   G.pickups.push(pk);
 };
-G.breakTile = (tx, ty, by) => {
+G.breakTile = (tx, ty, by, m) => {
   const w = G.world, t = w.get(tx, ty), d = TD[t];
   if (!d.solid || d.hp === Infinity) return;
   const cx = tx * TILE + 16, cy = ty * TILE + 16, p = G.player;
@@ -538,7 +795,11 @@ G.breakTile = (tx, ty, by) => {
   const pd = dist(cx, cy, p.x, p.y), vol = Math.pow(clamp(1 - pd / (26 * TILE), 0, 1), 1.4);
   Sound.breakTile(d.mat, Math.max(0.1, vol * (brute ? 1 : 0.7)), clamp((cx - p.x) / (9 * TILE), -1, 1));
   G.shake = Math.max(G.shake, (brute ? 9 : 3) * vol);
-  if (by === 'monster' && d.built && pd < 16 * TILE) G.toast(`It broke through your ${d.name.toLowerCase()}!`, 'warn');
+  if (by === 'monster' && d.sticky && m) {
+    m.stun(d.sticky); m.vx = m.vy = 0;
+    G.fx.burst(18, () => ({ x: cx + rr(-12, 12), y: cy + rr(-12, 12), vx: rr(-70, 70), vy: rr(-70, 70), life: rr(0.6, 1.2), size: rr(1.5, 3), col: '#ffc860', glow: true, drag: 2.5 }));
+    if (pd < 16 * TILE) G.toast('It broke through your amber wall, and the resin holds it!', '');
+  } else if (by === 'monster' && d.built && pd < 16 * TILE) G.toast(`It broke through your ${d.name.toLowerCase()}!`, 'warn');
   UI.dirty = true;
 };
 G.gameOver = () => {
@@ -547,7 +808,7 @@ G.gameOver = () => {
   const p = G.player;
   const best = Save.best(G.modeId);
   if (G.time > best) Save.setBest(G.modeId, G.time);
-  const title = { monster: 'It caught you', starved: 'You starved in the dark', thirst: 'You died of thirst', camp: 'You withered by the fire', bite: 'The dark got you' }[p.cause] || 'You died';
+  const title = { monster: 'It caught you', starved: 'You starved in the dark', thirst: 'You died of thirst', camp: 'You withered by the fire', bite: 'The dark got you', player: 'Knocked out' }[p.cause] || 'You died';
   setTimeout(() => {
     document.getElementById('overTitle').textContent = title;
     document.getElementById('overTime').textContent = `You survived ${fmtTime(G.time)} · Day ${G.day}`;
@@ -559,15 +820,33 @@ G.gameOver = () => {
   }, 1600);
 };
 G.showOver = () => {
-  const again = document.getElementById('btnAgain');
-  const friendAlive = Net.role && Net.friendList().some((f) => f.inGame && f.player.alive);
+  const again = document.getElementById('btnAgain'), p = G.player, $ = (id) => document.getElementById(id);
+  const online = G.online();
+  const friendAlive = online && G.friendsIn().some((f) => f.player.alive);
   again.disabled = false;
-  if (!Net.role || Net.phase !== 'play') { again.textContent = 'Try again'; again.dataset.mode = 'restart'; }
-  else if (friendAlive) { again.textContent = 'Watch your friend'; again.dataset.mode = 'watch'; }
-  else if (Net.role === 'host') { again.textContent = 'Try again together'; again.dataset.mode = 'restart'; }
-  else { again.textContent = 'Waiting for your friend to restart...'; again.dataset.mode = 'wait'; again.disabled = true; }
+  if (online && !p.escaped && !p.alive) {
+    if (friendAlive) {
+      // down, while the others keep going
+      $('overTitle').textContent = p.cause === 'player' && p.killer ? `${p.killer} knocked you out` : 'You are down';
+      $('overTime').textContent = Net.settings.revive === 'off' ? 'You are out of this game. Watch your team.' : 'A teammate can get you back up: they hold USE beside you.';
+      $('overStats').textContent = p.selfRev > 0 ? 'Your soul pendant is glowing...' : Net.settings.revive === 'bed' ? (G.bed ? `Or wake up in your bed after ${REVIVE.bedAfter} seconds.` : 'You have no bed to wake up in.') : '';
+    } else if (!G.teamOver) {
+      // nobody is left standing
+      G.teamOver = true;
+      const out = G.friendsIn().filter((f) => f.player.escaped).length;
+      const best = Save.best(G.modeId);
+      if (G.time > best) Save.setBest(G.modeId, G.time);
+      $('overTitle').textContent = out ? (out === 1 ? 'Only one of you got out' : `${out} of you got out`) : 'Everyone is down';
+      $('overTime').textContent = `You held out ${fmtTime(G.time)} · Day ${G.day}`;
+      $('overStats').textContent = `${G.mode.name} together · ${p.stats.built} things built · ${p.stats.found} relics and tools found`;
+    }
+  }
+  if (!online) { again.textContent = 'Try again'; again.dataset.mode = 'restart'; }
+  else if (friendAlive) { again.textContent = 'Watch your team'; again.dataset.mode = 'watch'; }
+  else if (Net.role === 'host') { again.textContent = 'Play again together'; again.dataset.mode = 'restart'; }
+  else { again.textContent = 'Waiting for the host to start again...'; again.dataset.mode = 'wait'; again.disabled = true; }
   MP.refresh();
-  document.getElementById('over').classList.remove('hidden');
+  $('over').classList.remove('hidden');
 };
 // back to the main menu, alone
 G.leaveGame = async () => {
@@ -619,6 +898,10 @@ function computeTarget() {
 
 function handleActions() {
   for (const a of Input.actions) {
+    // quick chat: C or Enter opens it, and while it is open the number keys send a line
+    if (a === 'chat') { if (G.online() && (G.state === 'play' || G.state === 'dead')) UI.toggleChat(); continue; }
+    if (UI.chatOpen && a.startsWith('sel')) { G.chatSend(+a.slice(3)); continue; }
+    if (a === 'pause' && UI.chatOpen) { UI.toggleChat(false); continue; }
     if (a === 'pause' && UI.shopOpen) { UI.closeShop(); continue; }
     if (a === 'pause') { if (G.state === 'play') G.pause(true); else if (G.state === 'pause') G.pause(false); continue; }
     if (a === 'blur') { if (G.state === 'play') G.pause(true); continue; }
@@ -651,9 +934,34 @@ function update(dt) {
     else { computeTarget(); p.update(dt, Input); }
   }
   G.sleepCd -= dt; G.wakeFade = Math.max(0, G.wakeFade - dt * 0.8);
-  // in a game together the world keeps going while you pause; while you sleep it runs faster
+  // the days go by (the host keeps the days in a game together)
+  const live = playing || (G.online() && (G.state === 'dead' || G.state === 'pause'));
+  if (live && !G.mode.reverse && !(playing && G.sleep) && Net.role !== 'guest') {
+    G.dayT += dt;
+    if (G.dayT >= RESCUE.dayLen) G.newDay();
+  }
+  // online: down, waiting for help (or your soul pendant, or your bed)
+  if (G.state === 'dead' && G.online() && !p.alive && !p.escaped) {
+    p.downT += dt;
+    if (p.selfRev > 0 && (p.selfRev -= dt) <= 0) G.revive(REVIVE.selfHp, 'self');
+    const canBed = Net.settings.revive === 'bed' && !!G.bed && p.downT > REVIVE.bedAfter;
+    if (canBed !== !!UI.bedUp) { UI.bedUp = canBed; document.getElementById('btnBedUp').classList.toggle('hidden', !canBed); }
+  }
+  // online, the host: everyone still standing is lying in bed, so the night begins
+  if (G.online() && Net.role === 'host' && live && (!p.alive || (G.sleep && G.sleep.wait && G.sleep.t > 1))) {
+    const team = G.friendsIn().filter((f) => f.player.alive);
+    if ((p.alive || team.length) && team.every((f) => f.inBed)) { const day = G.day + 1; Net.edit('n', day); G.night(day); }
+  }
+  for (let i = G.bubbles.length - 1; i >= 0; i--) if ((G.bubbles[i].t += dt) > CHAT.show) G.bubbles.splice(i, 1);
+  G.daylight = Math.max(0, G.daylight - dt * 0.35);
+  for (const b of G.beds) b.hitT = Math.max(0, b.hitT - dt);
+  const L = G.ladder;
+  if (L && dist(L.x, L.y, G.cam.x, G.cam.y) < 20 * TILE && Math.random() < dt * 14) {
+    G.fx.add({ x: L.x + rr(-26, 26), y: L.y + rr(-30, 20), vx: rr(-4, 4), vy: rr(6, 18), life: rr(1.5, 3), size: rr(0.8, 1.6), col: '#eef4ff', glow: true, alpha: 0.7, drag: 0.2, fadeIn: 1 });
+  }
+  // in a game together the world keeps going while you pause; while you sleep alone it runs faster
   if (playing || G.state === 'dead' || (G.state === 'pause' && Net.role)) {
-    const reps = playing && G.sleep ? SLEEP.fast : 1;
+    const reps = playing && G.sleep && !G.sleep.wait && !G.online() ? SLEEP.fast : 1;
     for (let r = 0; r < reps && (r === 0 || G.sleep); r++) {
       for (const m of G.monsters) { if (Net.role === 'guest') m.puppet(dt); else m.update(dt); }
     }
@@ -759,9 +1067,9 @@ function update(dt) {
   }
 
   // torch embers
-  for (const t of G.torches) if (Math.random() < dt * (t.big ? 16 : 5) && dist(t.x, t.y, G.cam.x, G.cam.y) < 20 * TILE) {
-    const sp = t.big ? 7 : 2;
-    G.fx.add({ x: t.x + rr(-sp, sp), y: t.y - (t.big ? 10 : 8), vx: rr(-12, 12), vy: rr(-30, -10) * (t.big ? 1.5 : 1), life: rr(0.6, 1.4), size: t.big ? 1.5 : 1.2, col: '#ffb060', glow: true, drag: 1 });
+  for (const t of G.torches) if (t.kind !== 'lantern' && Math.random() < dt * (t.big ? 16 : t.kind === 'campfire' ? 11 : 5) && dist(t.x, t.y, G.cam.x, G.cam.y) < 20 * TILE) {
+    const big = t.kind !== 'torch', sp = t.big ? 7 : big ? 5 : 2;
+    G.fx.add({ x: t.x + rr(-sp, sp), y: t.y - (big ? 10 : 8), vx: rr(-12, 12), vy: rr(-30, -10) * (big ? 1.5 : 1), life: rr(0.6, 1.4), size: big ? 1.5 : 1.2, col: '#ffb060', glow: true, drag: 1 });
   }
   if (playing) updateProps(G.sleep ? dt * SLEEP.fast : dt);
 
@@ -837,7 +1145,7 @@ function update(dt) {
 
   // ---- camera ----
   const look = 22;
-  const watch = !p.alive && G.spectate ? Net.friendList().find((f) => f.inGame && f.player.alive) : null;
+  const watch = !p.alive && G.spectate ? G.friendsIn().find((f) => f.player.alive) : null;
   const fp = watch ? watch.player : p;
   const tx = fp.x + Math.cos(fp.face) * look + fp.vx * 0.12, ty = fp.y + Math.sin(fp.face) * look + fp.vy * 0.12;
   if (G.state === 'menu') {
@@ -865,6 +1173,16 @@ function updateProps(dt) {
         if (G.sleep) G.wake('bell');
         const d = dist(pr.x, pr.y, p.x, p.y);
         G.toast(d > 6 * TILE ? `Your bell is ringing, to the ${G.dirName(pr.x - p.x, pr.y - p.y)}!` : 'Your bell is ringing! It is here!', 'dread');
+      }
+    } else if (pr.kind === 'chime') {
+      // now and then it rings, and anything that hears it comes to look (in a game together the host's monsters hear it)
+      pr.cd -= dt; pr.ring = Math.max(0, pr.ring - dt);
+      if (pr.cd <= 0) {
+        pr.cd = rr(18, 26); pr.ring = 1.6;
+        const d = dist(pr.x, pr.y, p.x, p.y);
+        Sound.bell(Math.max(0.05, 0.3 * (1 - d / (30 * TILE))), clamp((pr.x - p.x) / (12 * TILE), -1, 1));
+        if (Net.role !== 'guest') G.noise(pr.x, pr.y, 30);
+        if (d < 14 * TILE) G.floats.add(pr.x, pr.y - 18, 'ting... ting...', '#f0d0a8');
       }
     } else if (pr.kind === 'basin') {
       const was = pr.fill;
@@ -914,7 +1232,7 @@ function buildLights(view, camC) {
   const L = [], w = G.world, p = G.player;
   const vr = Math.hypot(view.x1 - view.x0, view.y1 - view.y0) / 2;
   const inView = (x, y, r) => dist(x, y, camC.x, camC.y) < vr + r;
-  const lamp = p.relics.has('lamp') ? 1.4 : 1;
+  const lamp = (p.relics.has('lamp') ? 1.4 : 1) * (G.kinNear(p) ? 1.3 : 1), wide = p.relics.has('owlfeather') ? 1.45 : 1;
   let flick = 0.96 + Math.sin(G.time * 13) * 0.02 + Math.sin(G.time * 31) * 0.02;
   if (G.blackout > 0) flick *= 0.05;
   else if ((G.near || 0) > 0 && Math.random() < 0.12 + G.near * 0.35) flick *= rr(0.12, 0.85);
@@ -924,8 +1242,16 @@ function buildLights(view, camC) {
   } else if (p.alive) {
     const fx = p.x + Math.cos(p.face) * 5, fy = p.y + Math.sin(p.face) * 5;
     L.push({ x: p.x, y: p.y, r: 92 * lamp, i: 0.82 * flick, path: lightPath(w, { x: p.x, y: p.y, r: 92 * lamp, rays: 80, pen: 30 }, markExplored), col: [255, 205, 150], ci: 0.05 });
-    L.push({ x: fx, y: fy, r: 300 * lamp, i: 0.9 * flick, path: lightPath(w, { x: fx, y: fy, r: 300 * lamp, cone: true, dir: p.face, spread: 0.52, rays: 96, pen: 30 }, markExplored), col: [255, 228, 185], ci: 0.07 });
-    L.push({ x: fx, y: fy, r: 320 * lamp, i: 0.55 * flick, path: lightPath(w, { x: fx, y: fy, r: 320 * lamp, cone: true, dir: p.face, spread: 0.24, rays: 48, pen: 30 }), col: null });
+    L.push({ x: fx, y: fy, r: 300 * lamp, i: 0.9 * flick, path: lightPath(w, { x: fx, y: fy, r: 300 * lamp, cone: true, dir: p.face, spread: 0.52 * wide, rays: 96, pen: 30 }, markExplored), col: [255, 228, 185], ci: 0.07 });
+    L.push({ x: fx, y: fy, r: 320 * lamp, i: 0.55 * flick, path: lightPath(w, { x: fx, y: fy, r: 320 * lamp, cone: true, dir: p.face, spread: 0.24 * wide, rays: 48, pen: 30 }), col: null });
+    // the ember pick glows like a coal
+    if (p.P.glow) L.push({ x: p.x, y: p.y, r: 140, i: 0.55, path: lightPath(w, { x: p.x, y: p.y, r: 140, rays: 48, pen: 20 }, markExplored), col: [255, 120, 40], ci: 0.12 });
+  }
+  // daylight pours down the rescue ladder's shaft
+  const lad = G.ladder;
+  if (lad && inView(lad.x, lad.y, 380)) {
+    if (lad.ver !== w.version) { lad.path = lightPath(w, { x: lad.x, y: lad.y, r: 360, rays: 120, pen: 26 }); lad.ver = w.version; }
+    L.push({ x: lad.x, y: lad.y, r: 360, i: 0.95, path: lad.path, col: [190, 215, 255], ci: 0.16 });
   }
   // the survivor's lamp gives it away
   const bot = G.bot;
@@ -942,11 +1268,11 @@ function buildLights(view, camC) {
     L.push({ x: qx, y: qy, r: 300, i: 0.85, path: lightPath(w, { x: qx, y: qy, r: 300, cone: true, dir: q.face, spread: 0.52, rays: 64, pen: 30 }), col: [255, 228, 185], ci: 0.07 });
   }
   for (const t of G.torches) {
-    const R = t.big ? 320 : 210;
+    const R = (LIGHTS[t.kind] || LIGHTS.torch).r, small = t.kind === 'torch', lan = t.kind === 'lantern';
     if (!inView(t.x, t.y, R + 10)) continue;
-    if (t.ver !== w.version) { t.path = lightPath(w, { x: t.x, y: t.y, r: R, rays: t.big ? 140 : 110, pen: 26 }); t.ver = w.version; }
-    const f = 0.88 + Math.sin(G.time * 9 + t.seed) * 0.05 + Math.sin(G.time * 23 + t.seed * 2) * 0.05;
-    L.push({ x: t.x, y: t.y, r: R * f, i: t.big ? 0.97 : 0.92, path: t.path, col: [255, 140, 50], ci: (t.big ? 0.24 : 0.17) * f });
+    if (t.ver !== w.version) { t.path = lightPath(w, { x: t.x, y: t.y, r: R, rays: R > 250 ? 140 : 110, pen: 26 }); t.ver = w.version; }
+    const f = lan ? 0.97 + Math.sin(G.time * 3 + t.seed) * 0.02 : 0.88 + Math.sin(G.time * 9 + t.seed) * 0.05 + Math.sin(G.time * 23 + t.seed * 2) * 0.05;
+    L.push({ x: t.x, y: t.y, r: R * f, i: small ? 0.92 : 0.97, path: t.path, col: lan ? [255, 196, 120] : [255, 140, 50], ci: (small ? 0.17 : lan ? 0.18 : 0.24) * f });
   }
   for (const c of G.candles) {
     if (!inView(c.x, c.y, 120)) continue;
@@ -1067,12 +1393,24 @@ function drawWorldObjects(view) {
   ctx.globalAlpha = 1;
   // torches and candles (bodies; flames are drawn after the darkness)
   // bells, wards and basins
+  // tar pits lie flat on the floor, under everything else
+  for (const pr of G.props) if (pr.kind === 'tar' && inV(pr.x, pr.y)) {
+    ctx.save(); ctx.translate(pr.x, pr.y); ctx.rotate(pr.seed);
+    ctx.drawImage(Tex.icon.b_tar, -17, -17, 34, 34);
+    ctx.restore();
+  }
+  if (G.ladder && inV(G.ladder.x, G.ladder.y, 80)) drawLadder(G.ladder);
   for (const pr of G.props) {
-    if (!inV(pr.x, pr.y)) continue;
+    if (!inV(pr.x, pr.y) || pr.kind === 'tar') continue;
     ctx.fillStyle = 'rgba(0,0,0,0.45)'; ctx.beginPath(); ctx.ellipse(pr.x + 1.5, pr.y + 8, 9, 3.5, 0, 0, TAU); ctx.fill();
     if (pr.kind === 'bed') {
-      ctx.drawImage(Tex.icon.b_bed, pr.x - 17, pr.y - 17, 34, 34);
+      const j = pr.hitT > 0 ? rr(-1.5, 1.5) : 0;
+      ctx.drawImage(Tex.icon.b_bed, pr.x - 17 + j, pr.y - 17, 34, 34);
+      // another player's bed has their colour on the blanket
+      if (pr.owner !== 'me') { const f = Net.friends.get(pr.owner); ctx.fillStyle = f ? f.suit[0] : '#5a6a7a'; ctx.globalAlpha = 0.55; ctx.fillRect(pr.x - 9 + j, pr.y - 2, 18, 12); ctx.globalAlpha = 1; }
+      if (pr.hp < BED_HP) { const r = pr.hp / BED_HP; ctx.drawImage(Tex.cracks[r < 0.3 ? 2 : r < 0.65 ? 1 : 0], pr.x - 16 + j, pr.y - 16, 32, 32); }
     } else if (pr.kind === 'basin') {
+      const was = pr.fill;
       ctx.drawImage(Tex.icon.b_basin, pr.x - 13, pr.y - 12, 26, 26);
       // empty basins show dark stone; the water rises as it fills
       ctx.globalAlpha = 1 - pr.fill;
@@ -1080,7 +1418,7 @@ function drawWorldObjects(view) {
       ctx.globalAlpha = 1;
     } else {
       ctx.save(); ctx.translate(pr.x, pr.y);
-      if (pr.kind === 'bell' && pr.ring > 0) ctx.rotate(Math.sin(G.time * 22) * 0.25 * Math.min(1, pr.ring));
+      if ((pr.kind === 'bell' || pr.kind === 'chime') && pr.ring > 0) ctx.rotate(Math.sin(G.time * (pr.kind === 'chime' ? 9 : 22)) * 0.25 * Math.min(1, pr.ring));
       ctx.drawImage(Tex.icon['b_' + pr.kind], -12, -15, 24, 24);
       ctx.restore();
     }
@@ -1089,7 +1427,9 @@ function drawWorldObjects(view) {
   if (cm && inV(cm.keeper.x, cm.keeper.y, 80)) drawKeeper(cm);
   for (const t of G.torches) {
     if (!inV(t.x, t.y)) continue;
-    if (t.big) { ctx.drawImage(Tex.icon.b_brazier, t.x - 14, t.y - 14, 28, 28); continue; }
+    if (t.kind === 'brazier') { ctx.drawImage(Tex.icon.b_brazier, t.x - 14, t.y - 14, 28, 28); continue; }
+    if (t.kind === 'lantern') { ctx.fillStyle = 'rgba(0,0,0,0.5)'; ctx.beginPath(); ctx.ellipse(t.x + 2, t.y + 5, 7, 3, 0, 0, TAU); ctx.fill(); ctx.drawImage(Tex.icon.b_lantern, t.x - 13, t.y - 22, 26, 26); continue; }
+    if (t.kind === 'campfire') { ctx.drawImage(Tex.icon.b_campfire, t.x - 15, t.y - 18, 30, 30); continue; }
     ctx.fillStyle = 'rgba(0,0,0,0.5)'; ctx.beginPath(); ctx.ellipse(t.x + 2, t.y + 3, 5, 3, 0, 0, TAU); ctx.fill();
     ctx.strokeStyle = '#4a2e16'; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(t.x, t.y + 2); ctx.lineTo(t.x, t.y - 7); ctx.stroke();
     ctx.fillStyle = '#2a2420'; ctx.fillRect(t.x - 2.5, t.y - 9, 5, 3);
@@ -1115,6 +1455,30 @@ function drawWorldObjects(view) {
     ctx.fillStyle = 'rgba(0,0,0,0.45)';
     ctx.beginPath(); ctx.ellipse(pk.x + 1, pk.y + 4, s * 0.38, s * 0.18, 0, 0, TAU); ctx.fill();
     ctx.drawImage(Tex.icon[pk.id], pk.x - s / 2, pk.y - s / 2 - pk.z - 2 + b, s, s);
+  }
+}
+
+// the rescue ladder: a pool of daylight and a rope ladder swaying down out of the dark above
+function drawLadder(L) {
+  const t = G.time, sway = Math.sin(t * 1.1) * 2;
+  const g = ctx.createRadialGradient(L.x, L.y, 0, L.x, L.y, 54);
+  g.addColorStop(0, 'rgba(225,238,255,0.38)'); g.addColorStop(1, 'rgba(200,220,255,0)');
+  ctx.fillStyle = g; ctx.beginPath(); ctx.arc(L.x, L.y, 54, 0, TAU); ctx.fill();
+  ctx.fillStyle = 'rgba(0,0,0,0.35)'; ctx.beginPath(); ctx.ellipse(L.x + 2, L.y + 12, 12, 4, 0, 0, TAU); ctx.fill();
+  // it reaches up toward you, so it widens and fades as it rises
+  const top = -46, rail = (k) => 7 + (k / top) * 7;
+  for (let y = 10; y > top; y -= 7) {
+    const k = y, a = clamp(1 - (k - 10) / (top - 10), 0.15, 1), wdt = rail(k);
+    ctx.strokeStyle = `rgba(150,112,70,${a})`; ctx.lineWidth = 2.4 - (k / top);
+    ctx.beginPath(); ctx.moveTo(L.x - wdt + sway * (k / top), L.y + k); ctx.lineTo(L.x + wdt + sway * (k / top), L.y + k); ctx.stroke();
+  }
+  ctx.strokeStyle = '#b4895a'; ctx.lineWidth = 1.6;
+  for (const sd of [-1, 1]) { ctx.beginPath(); ctx.moveTo(L.x + sd * 7, L.y + 12); ctx.quadraticCurveTo(L.x + sd * 10 + sway * 0.5, L.y - 20, L.x + sd * 14 + sway, L.y + top); ctx.stroke(); }
+  // you are climbing it
+  const p = G.player;
+  if (p.climbT > 0) {
+    ctx.strokeStyle = 'rgba(235,245,255,0.95)'; ctx.lineWidth = 2.5;
+    ctx.beginPath(); ctx.arc(L.x, L.y, 20, -Math.PI / 2, -Math.PI / 2 + (p.climbT / RESCUE.climb) * TAU); ctx.stroke();
   }
 }
 
@@ -1185,7 +1549,14 @@ function drawEmissive(view) {
     ctx.fillStyle = 'rgba(255,250,210,0.95)';
     ctx.beginPath(); ctx.ellipse(x, y - 0.8 * size, 1.1 * size, 2 * size * f, 0, 0, TAU); ctx.fill();
   };
-  for (const tc of G.torches) if (tc.x > view.x0 - 30 && tc.x < view.x1 + 30 && tc.y > view.y0 - 30 && tc.y < view.y1 + 30) flame(tc.x, tc.y - (tc.big ? 6 : 10), tc.big ? 1.9 : 1.1, tc.seed);
+  for (const tc of G.torches) {
+    if (tc.x < view.x0 - 30 || tc.x > view.x1 + 30 || tc.y < view.y0 - 30 || tc.y > view.y1 + 30) continue;
+    if (tc.kind === 'lantern') {
+      const g = ctx.createRadialGradient(tc.x, tc.y - 13, 0, tc.x, tc.y - 13, 14);
+      g.addColorStop(0, 'rgba(255,236,170,0.8)'); g.addColorStop(1, 'rgba(255,190,90,0)');
+      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(tc.x, tc.y - 13, 14, 0, TAU); ctx.fill();
+    } else flame(tc.x, tc.y - (tc.kind === 'brazier' ? 6 : tc.kind === 'campfire' ? 8 : 10), tc.kind === 'brazier' ? 1.9 : tc.kind === 'campfire' ? 1.5 : 1.1, tc.seed);
+  }
   // the ward's eyes glow faintly; a ringing bell flashes
   for (const pr of G.props) {
     if (pr.x < view.x0 - 30 || pr.x > view.x1 + 30 || pr.y < view.y0 - 30 || pr.y > view.y1 + 30) continue;
@@ -1299,7 +1670,8 @@ function render() {
   if (G.bot && G.bot.alive && G.bot.x > view.x0 - 30 && G.bot.x < view.x1 + 30 && G.bot.y > view.y0 - 30 && G.bot.y < view.y1 + 30) G.bot.draw(ctx);
   for (const m of G.monsters) if (m.x > view.x0 - 110 && m.x < view.x1 + 110 && m.y > view.y0 - 110 && m.y < view.y1 + 110) m.draw(ctx);
   if (G.player.alive) G.player.draw(ctx);
-  for (const f of Net.friendList()) if (f.inGame && f.player.alive) f.player.draw(ctx);
+  else if (G.online() && !G.player.escaped && !G.player.hunter) G.player.drawDown(ctx);
+  for (const f of G.friendsIn()) { if (f.player.alive) f.player.draw(ctx); else if (!f.player.escaped) f.player.drawDown(ctx); }
 
   // party mode and reverse (the monster sees everything): no darkness at all
   const lights = buildLights(view, cam);
@@ -1314,6 +1686,12 @@ function render() {
   drawEmissive(view);
   drawScent();
   Net.drawTags(ctx);
+  drawBubbles();
+  const rv = G.player.reviving;
+  if (rv && G.player.reviveT > 0) {
+    ctx.strokeStyle = 'rgba(170,220,255,0.95)'; ctx.lineWidth = 2.5;
+    ctx.beginPath(); ctx.arc(rv.player.x, rv.player.y, 22, -Math.PI / 2, -Math.PI / 2 + (G.player.reviveT / REVIVE.time) * TAU); ctx.stroke();
+  }
   G.fx.draw(ctx, true, view);
   drawTarget();
   G.floats.draw(ctx);
@@ -1348,12 +1726,29 @@ function render() {
       }
       if (a2 > 0) {
         ctx.globalAlpha = a2; ctx.fillStyle = '#e8dccb'; ctx.font = `600 ${Math.round(40 * u)}px Georgia, serif`;
-        ctx.fillText(`Day ${G.day + 1}`, W / 2, H / 2);
+        ctx.fillText(`Day ${G.sleep.night ? Math.max(G.day, G.sleep.night) : G.day + 1}`, W / 2, H / 2);
       }
       ctx.globalAlpha = 1; ctx.textAlign = 'start'; ctx.textBaseline = 'alphabetic';
     }
   }
+  if (G.daylight > 0.01) { ctx.fillStyle = `rgba(235,242,255,${Math.min(1, G.daylight) * 0.85})`; ctx.fillRect(0, 0, W, H); }
   if (G.scare > 0.03) tearScreen(G.scare);
+}
+
+// chat lines float over the head of whoever sent them
+function drawBubbles() {
+  if (!G.bubbles.length) return;
+  ctx.font = '600 8px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  for (const b of G.bubbles) {
+    const q = b.who, a = clamp(Math.min(b.t / 0.15, (CHAT.show - b.t) / 0.4), 0, 1);
+    if (!q || (!q.alive && q.escaped)) continue;
+    const wd = ctx.measureText(b.text).width + 10, x = q.x, y = q.y - 30;
+    ctx.globalAlpha = a;
+    ctx.fillStyle = 'rgba(14,12,10,0.85)'; ctx.beginPath(); ctx.roundRect(x - wd / 2, y - 7, wd, 14, 5); ctx.fill();
+    ctx.beginPath(); ctx.moveTo(x - 3, y + 7); ctx.lineTo(x, y + 11); ctx.lineTo(x + 3, y + 7); ctx.fill();
+    ctx.fillStyle = q === G.player ? '#ffe2b0' : '#d8ecff'; ctx.fillText(b.text, x, y + 0.5);
+  }
+  ctx.globalAlpha = 1; ctx.textAlign = 'start'; ctx.textBaseline = 'alphabetic';
 }
 
 // ---------- loop ----------
@@ -1381,7 +1776,7 @@ function startGame(fresh) {
   Sound.setMuffled(false);
   G.state = 'play';
   UI.dirty = true;
-  G.toast(Net.role ? 'Stay close to your friend. It hunts whoever is nearest.' : G.mode.reverse ? (Input.isTouch ? 'You are the monster. Find the survivor (blue on your map) and catch it. Hold SMASH at its walls.' : 'You are the monster. Find the survivor (blue on your map) and catch it. Shift runs, hold F or right click to smash its walls.') : 'Find water, food and better tools. Do not let it catch you.', '');
+  G.toast(Net.role ? `Stay close to your team: it hunts whoever is nearest. Press ${Input.isTouch ? 'Chat' : 'C'} for quick chat. Hold on until day ${RESCUE.day} for the rescue ladder.` : G.mode.reverse ? (Input.isTouch ? 'You are the monster. Find the survivor (blue on your map) and catch it. Hold SMASH at its walls.' : 'You are the monster. Find the survivor (blue on your map) and catch it. Shift runs, hold F or right click to smash its walls.') : `Find water, food and better tools. Hold on until day ${RESCUE.day}: a rescue ladder will drop down.`, '');
   if (G.camp && !G.mode.reverse) setTimeout(() => { if (G.state === 'play') G.toast(`Firelight to the ${G.dirName(G.camp.x - G.player.x, G.camp.y - G.player.y)}: the cave man's camp is on your map.`, ''); }, 3500);
   G.spectate = false;
   MP.refresh();
@@ -1421,6 +1816,7 @@ async function boot() {
     G.wantTut = true; startGame(false);
   });
   document.getElementById('btnResume').addEventListener('click', () => G.pause(false));
+  document.getElementById('btnBedUp').addEventListener('click', () => G.revive(REVIVE.bedHp, 'bed'));
   document.getElementById('btnRestart').addEventListener('click', () => startGame(true));
   document.getElementById('btnAgain').addEventListener('click', (e) => {
     const mode = e.currentTarget.dataset.mode;
@@ -1428,7 +1824,7 @@ async function boot() {
     else if (mode !== 'wait') startGame(true);
   });
   MP.init();
-  if (!MULTIPLAYER && document.getElementById('btnFriend')) document.getElementById('btnFriend').classList.add('hidden');
+  if (document.getElementById('btnFriend')) document.getElementById('btnFriend').classList.toggle('hidden', !MULTIPLAYER);
   requestAnimationFrame(frame);
   await LoadUI.paint(); // one frame of the cave behind the menu, then the loading screen fades away
   LoadUI.finish();

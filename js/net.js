@@ -1,13 +1,17 @@
 'use strict';
 // ---------- multiplayer: play together with a code ----------
 // Built on the page's "room" from Claude. Players can be anywhere, they only need to be online:
-// the room connects everyone who has this game open, and a code puts two (or more) of them
-// in their own named room. Each player shares their state as their "presence", about 15 times
-// a second: where they are, and everything they changed in the cave. The host's game runs the
-// monsters and the friends' games show them.
+// the room connects everyone who has this game open, and a code puts up to MP_MAX of them in
+// their own named room. Each player shares their state as their "presence", about 15 times a
+// second: where they are, and everything they changed in the cave. The host's game runs the
+// monsters and the days, and the others' games show them. If the host leaves, the player with
+// the smallest id takes over.
+// Nothing a player types ever reaches the others: names are made from the word lists in
+// data.js and chat is the set lines in CHAT_LINES, sent as numbers.
 const MONSTER_STATES = ['dormant', 'roam', 'search', 'hunt', 'distracted', 'stare'];
 const CODE_CHARS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
-const SUITS = [['#3e4f5a', '#232d33', '#304049'], ['#5a3e4c', '#33232b', '#4a3040'], ['#5a553e', '#333023', '#4a4630']];
+const SUITS = [['#3e4f5a', '#232d33', '#304049'], ['#5a3e4c', '#33232b', '#4a3040'], ['#5a553e', '#333023', '#4a4630'], ['#3e5a48', '#23332a', '#304a3a'], ['#5a4a3e', '#332a23', '#4a3c30'], ['#4a3e5a', '#2a2333', '#3c304a']];
+const SETTING_KEYS = Object.keys(MP_SETTINGS);
 
 const Net = {
   role: null, // null when playing alone, 'host' or 'guest'
@@ -17,6 +21,20 @@ const Net = {
   edits: [], seq: 0, applying: false,
   noiseSeq: 0, noise: null,
   sendT: 0, unsub: [],
+  settings: { items: 'drop', revive: 'team', pvp: 'off' }, // the host's choices (see MP_SETTINGS)
+  pl: null, // the host: who is in the game it started
+  chat: null, chatSeq: 0, // my last chat line: [number, line]
+  // my name, as two numbers into NAME_A and NAME_B
+  nm() { const n = Save.data.name; return Array.isArray(n) ? n : [0, 0]; },
+  name() { return nameOf(this.nm()); },
+  say(i) { this.chat = [++this.chatSeq, i]; this.send(); },
+  // only take choices that exist
+  adopt(st) {
+    if (!st || typeof st !== 'object') return;
+    let changed = false;
+    for (const k of SETTING_KEYS) if (MP_SETTINGS[k].opts.some((o) => o[0] === st[k]) && this.settings[k] !== st[k]) { this.settings[k] = st[k]; changed = true; }
+    if (changed) MP.refresh();
+  },
 
   // ---- connecting ----
   async connect() {
@@ -32,7 +50,7 @@ const Net = {
     await this.leave(true);
     const room = await api.join('rob-' + code.toLowerCase());
     this.room = room; this.code = code; this.role = role; this.phase = 'lobby';
-    this.friends.clear(); this.edits = [];
+    this.friends.clear(); this.edits = []; this.pl = null; this.full = false;
     this.unsub.push(room.onPeers((c) => this.onPeers(c), (e) => this.lost(e)));
     this.send(true);
     return room;
@@ -43,8 +61,10 @@ const Net = {
     for (const u of this.unsub) { try { u(); } catch (_) {} }
     this.unsub = [];
     const room = this.room;
-    this.room = null; this.role = null; this.phase = 'off'; this.code = '';
+    this.room = null; this.role = null; this.phase = 'off'; this.code = ''; this.pl = null;
     this.friends.clear();
+    document.body.classList.remove('online');
+    if (UI.chatOpen) UI.toggleChat(false);
     if (room) { try { await room.leave(); } catch (_) {} }
     if (!quiet) UI.dirty = true;
   },
@@ -52,13 +72,13 @@ const Net = {
     if (!this.role) return;
     const wasGuest = this.role === 'guest';
     this.leave(true);
-    G.toast(wasGuest ? 'Lost the connection. You are on your own now.' : 'Lost the connection to your friend.', 'warn');
+    G.toast(wasGuest ? 'Lost the connection. You are on your own now.' : 'Lost the connection to the others.', 'warn');
     MP.refresh();
   },
   friendList() { return [...this.friends.values()].filter((f) => f.player); },
   hostFriend() { for (const f of this.friends.values()) if (f.pres && f.pres.r === 'host') return f; return null; },
   // remote players the monsters can hunt (host only)
-  preys() { const out = []; for (const f of this.friends.values()) if (f.player && f.inGame) out.push(f.player); return out; },
+  preys() { const out = []; for (const f of this.friends.values()) if (f.player && f.inGame && f.player.alive) out.push(f.player); return out; },
 
   // ---- things I did, shared with the others ----
   edit(...e) { if (!this.role || this.applying || this.phase !== 'play') return; this.edits.push([++this.seq, ...e]); if (this.edits.length > 70) this.edits.shift(); },
@@ -68,11 +88,17 @@ const Net = {
   // ---- my presence ----
   send(now) {
     if (!this.room) return;
-    const p = G.player, o = { g: 1, r: this.role, ph: this.phase, sd: G.seed };
+    const p = G.player, o = { g: 1, r: this.role, ph: this.phase, sd: G.seed, nm: this.nm() };
+    if (this.role === 'host') { o.st = this.settings; if (this.pl) o.pl = this.pl; }
     if (this.phase === 'play' && p && G.world) {
-      const flags = (p.alive ? 1 : 0) | (p.sprinting ? 2 : 0) | (p.swingTool === 'pick' ? 4 : 0) | (p.hurtT > 0 ? 8 : 0) | (p.relics.has('charm') ? 16 : 0);
+      // 1 standing, 2 running, 4 digging, 8 just hurt, 32 in bed, 64 climbed out
+      const flags = (p.alive ? 1 : 0) | (p.sprinting ? 2 : 0) | (p.swingTool === 'pick' ? 4 : 0) | (p.hurtT > 0 ? 8 : 0) | (G.sleep ? 32 : 0) | (p.escaped ? 64 : 0);
       o.p = [Math.round(p.x), Math.round(p.y), Math.round(p.face * 100) / 100, Math.round(p.vx), Math.round(p.vy), flags,
         Math.round(p.swing * 100) / 100, HAMMER_ORDER.indexOf(p.hammer), PICK_ORDER.indexOf(p.pick)];
+      // the relics that matter to the others: bone charm (the host's monsters), hearth stone and kin lantern (teammates near you)
+      o.rl = (p.relics.has('charm') ? 1 : 0) | (p.relics.has('hearth') ? 2 : 0) | (p.relics.has('kinlamp') ? 4 : 0);
+      if (this.chat) o.ch = this.chat;
+      if (this.role === 'host') o.dy = G.day;
       const w = G.world;
       o.e = this.edits.map((e) => (e[1] === 'w' ? [e[0], 'w', e[2], w.t[e[2]], Math.round(w.maxhp[e[2]])] : e));
       if (this.noise) o.n = this.noise;
@@ -89,40 +115,64 @@ const Net = {
 
   // ---- the others ----
   onPeers(c) {
+    for (const pr of c.peers) if (pr.sameTab) this.me = pr.peer;
     for (const pr of c.peers) {
-      if (pr.sameTab) { this.me = pr.peer; continue; }
+      if (pr.sameTab) continue;
       if (pr.kind !== 'viewer' || !pr.presence || pr.presence.g !== 1) continue;
       let f = this.friends.get(pr.peer);
       if (!f) {
-        f = { peer: pr.peer, pres: null, lastSeq: 0, lastNoise: 0, player: null, alive: true, inGame: false, suit: SUITS[this.friends.size % SUITS.length], tx: 0, ty: 0, t: 0 };
+        const used = new Set([...this.friends.values()].map((q) => q.suit));
+        const ch = pr.presence.ch;
+        f = { peer: pr.peer, pres: null, lastSeq: 0, lastNoise: 0, lastChat: Array.isArray(ch) ? ch[0] : 0, player: null, alive: true, escaped: false, inBed: false, inGame: false,
+          name: nameOf(pr.presence.nm), suit: SUITS.find((su) => !used.has(su)) || SUITS[0], tx: 0, ty: 0, t: 0 };
         this.friends.set(pr.peer, f);
-        if (this.phase === 'play') G.toast('Your friend joined the game.', '');
+        if (this.phase === 'play' && pr.presence.ph === 'play') G.toast(`${f.name} joined the game.`, '');
       }
       if (f.pres === pr.presence) continue;
       f.pres = pr.presence;
+      f.name = nameOf(f.pres.nm);
       this.receive(f);
     }
     for (const pr of c.left) {
       const f = this.friends.get(pr.peer);
       if (!f) continue;
       this.friends.delete(pr.peer);
-      if (f.pres && f.pres.r === 'host' && this.role === 'guest') {
-        // the host is gone: this game takes over the monsters
-        this.role = null;
-        if (this.phase === 'play') {
-          for (const m of G.monsters) { m.target.x = m.x; m.target.y = m.y; m.flowT = 0; }
-          G.toast('Your friend left. The monster is yours alone now.', 'dread');
-        }
-        this.leave(true);
-      } else if (this.phase === 'play') G.toast('Your friend left the game.', 'warn');
+      if (this.phase === 'play' && f.inGame) G.toast(`${f.name} left the game.`, 'warn');
+      if (f.pres && f.pres.r === 'host' && this.role === 'guest') this.hostLeft();
     }
     MP.refresh();
+  },
+  // the host is gone: the player with the smallest id takes over the monsters and the days
+  hostLeft() {
+    const playing = this.phase === 'play';
+    const left = [this.me, ...[...this.friends.values()].filter((q) => !playing || q.inGame).map((q) => q.peer)].filter(Boolean).sort();
+    if (left[0] !== this.me) return; // someone else takes over; their monsters will show up here
+    for (const m of G.monsters) {
+      m.target.x = m.x; m.target.y = m.y; m.flowT = 0; m.flowVer = -1;
+      if (m.state === 'dormant') m.wakeAt = G.time + 5;
+    }
+    if (!this.friends.size) {
+      this.role = null;
+      if (playing) G.toast('Everyone else left. You are on your own now.', 'dread');
+      this.leave(true);
+      return;
+    }
+    this.role = 'host';
+    this.pl = left;
+    if (playing) G.toast('The host left. Your game runs the monsters now.', '');
+    this.send();
   },
 
   receive(f) {
     const pr = f.pres;
+    if (this.role === 'guest' && pr.r === 'host') this.adopt(pr.st);
     // the host started (or restarted) a game: build the same cave from the same seed
     if (this.role === 'guest' && pr.r === 'host' && pr.ph === 'play' && pr.sd && (this.phase !== 'play' || pr.sd !== G.seed)) {
+      // a game that started without me (or is full)
+      if (Array.isArray(pr.pl) && this.me && !pr.pl.includes(this.me)) {
+        if (!this.full) { this.full = true; MP.err('That game has already started, or it is full. Ask for a new code.'); }
+        return;
+      }
       this.phase = 'play';
       this.edits = [];
       newGame(pr.sd);
@@ -141,15 +191,22 @@ const Net = {
     const q = f.player, a = pr.p;
     f.tx = a[0]; f.ty = a[1]; f.t = performance.now();
     q.netFace = a[2]; q.vx = a[3]; q.vy = a[4];
-    const alive = !!(a[5] & 1);
-    const died = f.alive && !alive;
-    f.alive = q.alive = alive;
-    if (died && G.player.alive) G.toast('It caught your friend!', 'dread');
-    // you were watching them: now everyone is down
-    if (died && !G.player.alive && G.state === 'dead') { G.spectate = false; G.showOver(); }
+    const alive = !!(a[5] & 1), escaped = !!(a[5] & 64);
+    const fell = f.alive && !alive && !escaped, out = !f.escaped && escaped, up = !f.alive && alive;
+    f.alive = q.alive = alive; f.escaped = q.escaped = escaped; f.inBed = !!(a[5] & 32);
+    if (fell && G.player.alive) G.toast(this.settings.revive === 'off' ? `It got ${f.name}!` : `${f.name} is down! Hold USE beside them to get them up.`, 'dread');
+    if (out) G.toast(`${f.name} climbed out!`, 'gold');
+    if (up && G.player.alive) G.toast(`${f.name} is back on their feet.`, '');
+    // you were watching them: the over screen changes (everyone may be down now)
+    if ((fell || out) && !G.player.alive && G.state === 'dead') { G.spectate = false; G.showOver(); }
     q.sprinting = !!(a[5] & 2); q.swingTool = a[5] & 4 ? 'pick' : 'hammer'; q.hurtT = a[5] & 8 ? 0.2 : 0;
-    if (a[5] & 16) q.relics.add('charm'); else q.relics.delete('charm');
+    const rl = pr.rl | 0;
+    for (const [bit, id] of [[1, 'charm'], [2, 'hearth'], [4, 'kinlamp']]) { if (rl & bit) q.relics.add(id); else q.relics.delete(id); }
     q.swing = a[6]; q.hammer = HAMMER_ORDER[a[7]] || 'mallet'; q.pick = PICK_ORDER[a[8]] || 'rustypick';
+    // what they said
+    if (Array.isArray(pr.ch) && pr.ch[0] !== f.lastChat) { f.lastChat = pr.ch[0]; G.showChat(q, f.name, pr.ch[1] | 0); }
+    // the host keeps the days
+    if (this.role === 'guest' && pr.r === 'host' && typeof pr.dy === 'number' && pr.dy > G.day && pr.dy < 1000 && !(G.sleep && !G.sleep.wait)) G.newDay(pr.dy); // (asleep, the morning brings it)
     // what they changed
     const edits = Array.isArray(pr.e) ? pr.e : [];
     for (const e of edits) {
@@ -183,7 +240,25 @@ const Net = {
     } else if (k === 'k') {
       const j = G.pickups.findIndex((pk) => pk.uid === e[2]);
       if (j >= 0) G.pickups.splice(j, 1);
-    } else if (k === 't') G.addTorch(e[2], e[3], e[4]);
+    } else if (k === 't') G.addTorch(e[2], e[3], LIGHT_KINDS[e[4]] || 'torch');
+    else if (k === 'o') G.addProp(PROP_KINDS[e[2]], e[3], e[4]);
+    else if (k === 'B') { if (!G.beds.some((b) => b.id === e[2])) G.placeBed(e[3], e[4], f.peer, e[2]); }
+    else if (k === 'X') { const b = G.beds.find((o) => o.id === e[2]); if (b) { if (e[3]) G.removeBed(b); else G.breakBed(b, 'remote'); } }
+    else if (k === 'd') { // things dropped on the ground
+      const it = ITEMS[e[3]], n = e[4] | 0;
+      if (it && (it.kind === 'mat' || it.kind === 'use') && n > 0 && n < 1000 && !G.pickups.some((pk) => pk.uid === e[2])) { const pk = mkPickup(e[3], n, e[5], e[6]); pk.uid = e[2]; G.pickups.push(pk); }
+    } else if (k === 'g') { // a teammate who went down handed me their things
+      if (e[2] !== this.me) return;
+      for (let j = 3; j + 1 < e.length; j += 2) { const it = ITEMS[e[j]], n = e[j + 1] | 0; if (it && (it.kind === 'mat' || it.kind === 'use') && n > 0 && n < 1000) G.player.give(e[j], n); }
+      G.toast(`${f.name}'s things came to you.`, 'gold');
+    } else if (k === 'h') { // a teammate hit me with their hammer
+      if (e[2] === this.me && this.settings.pvp === 'on' && G.player.alive) {
+        G.player.hurt(clamp(e[3] | 0, 1, 40), e[4], e[5], 'player', f.name);
+        const p = G.player, a = Math.atan2(p.y - e[5], p.x - e[4]); p.kx += Math.cos(a) * PVP.push; p.ky += Math.sin(a) * PVP.push;
+      }
+    } else if (k === 'r') { // a teammate got me back up
+      if (e[2] === this.me && this.settings.revive !== 'off') G.revive(clamp(e[3] | 0, 10, 100), 'team', f.name);
+    } else if (k === 'n') G.night(e[2] | 0); // everyone is in bed: the night passes
     else if (k === 'p') G.traps.push({ x: e[2], y: e[3], armed: true });
     else if (k === 'q') { for (const tr of G.traps) if (dist(tr.x, tr.y, e[2], e[3]) < 4) tr.armed = false; }
     else if (k === 'f') G.flares.push({ x: e[2], y: e[3], vx: e[4], vy: e[5], t: 0, life: 15, r: 3 });
@@ -226,8 +301,8 @@ const Net = {
     ctx.font = '600 8px system-ui, sans-serif'; ctx.textAlign = 'center';
     for (const f of this.friends.values()) {
       const q = f.player;
-      if (!q || !f.inGame) continue;
-      const label = q.alive ? 'Friend' : 'Friend (down)';
+      if (!q || !f.inGame || q.escaped) continue;
+      const label = q.alive ? f.name : `${f.name} (down)`;
       ctx.fillStyle = 'rgba(0,0,0,0.6)'; ctx.fillText(label, q.x + 0.6, q.y - 15.4);
       ctx.fillStyle = q.alive ? '#bfe3ff' : '#ff9a8a'; ctx.fillText(label, q.x, q.y - 16);
     }
@@ -235,7 +310,7 @@ const Net = {
   },
 };
 
-// ---------- the "Play with a friend" screen ----------
+// ---------- the "Play together" screen ----------
 const MP = {
   $: (id) => document.getElementById(id),
   init() {
@@ -248,10 +323,29 @@ const MP = {
     $('mpHost').addEventListener('click', () => this.host());
     $('mpJoin').addEventListener('click', () => this.join());
     $('mpStart').addEventListener('click', () => this.start());
+    $('mpReroll').addEventListener('click', () => this.reroll());
     $('mpCopy').addEventListener('click', () => { try { navigator.clipboard.writeText(Net.code).then(() => { $('mpCopy').textContent = 'Copied'; }, () => {}); } catch (_) {} });
+    // the host's choices; the others see them but can't change them
+    $('mpSet').addEventListener('click', (e) => {
+      const b = e.target.closest('[data-set]');
+      if (!b || Net.role !== 'host' || Net.phase === 'play') return;
+      Net.settings[b.dataset.set] = b.dataset.val;
+      Net.send();
+      this.refresh();
+    });
     const inp = $('mpCode');
     inp.addEventListener('input', () => { inp.value = inp.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 5); });
     inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') this.join(); });
+    if (!Array.isArray(Save.data.name)) Save.setName([Math.floor(Math.random() * NAME_A.length), Math.floor(Math.random() * NAME_B.length)]);
+  },
+  // a new name from the word lists
+  reroll() {
+    const [a, b] = Net.nm();
+    let n;
+    do n = [Math.floor(Math.random() * NAME_A.length), Math.floor(Math.random() * NAME_B.length)]; while (n[0] === a && n[1] === b);
+    Save.setName(n);
+    Net.send();
+    this.refresh();
   },
   show() {
     const $ = this.$;
@@ -274,7 +368,7 @@ const MP = {
   },
   err(t) { this.$('mpErr').textContent = t; },
   noRoom() {
-    this.err("Multiplayer works only when the game is opened in Claude, signed in. Your friend needs an invite to this game: use Share on the main menu to send it.");
+    this.err('Playing together works only when the game is opened in Claude, signed in. The others need an invite to this game: use Share on the main menu to send it.');
   },
   async host() {
     this.err(''); this.$('mpHost').disabled = true;
@@ -290,33 +384,52 @@ const MP = {
     catch (e) { if (e.message === 'unavailable') this.noRoom(); else this.err("Couldn't join. Check the code and try again."); }
     this.$('mpJoin').disabled = false;
   },
+  // the host starts the game with everyone in the lobby (up to MP_MAX players)
   start() {
     if (Net.role !== 'host' || !Net.friends.size) return;
     Net.phase = 'play';
     Net.edits = [];
+    Net.pl = [Net.me, ...[...Net.friends.keys()]].filter(Boolean).slice(0, MP_MAX);
     startGame(true);
     Net.send();
     this.close();
   },
   refresh() {
     const $ = this.$;
-    if (!$('mp')) return;
-    $('mpCodeShow').textContent = Net.code || '-----';
-    const n = Net.friends.size;
-    const isHost = Net.role === 'host';
-    $('mpCopy').classList.toggle('hidden', !isHost);
-    $('mpStart').classList.toggle('hidden', !isHost);
-    $('mpStart').disabled = !n;
-    $('mpCodeLabel').textContent = isHost ? 'Your game code: send it to your friend' : 'You joined game';
-    let s;
-    if (isHost) s = n ? (n === 1 ? 'Your friend is here. Start when you are ready.' : `${n} friends are here. Start when you are ready.`) : 'Waiting for your friend to join...';
-    else if (Net.role === 'guest') s = Net.hostFriend() ? 'Connected. Waiting for your friend to start the game...' : 'Looking for the game... Make sure your friend created it and the code is right.';
-    else s = '';
-    $('mpStatus').textContent = s;
-    // the pause and death screens get a "Leave game" button while playing together
+    // in a game together: the chat, and "Leave game" on the pause and over screens
     const inGame = !!Net.role && Net.phase === 'play';
+    document.body.classList.toggle('online', inGame);
+    if ($('btnChatHide')) $('btnChatHide').classList.toggle('hidden', !inGame);
     $('btnLeave').classList.toggle('hidden', !inGame);
     $('btnPauseLeave').classList.toggle('hidden', !inGame);
     $('btnRestart').classList.toggle('hidden', Net.role === 'guest');
+    if (!$('mp')) return;
+    $('mpMe').textContent = Net.name();
+    $('mpCodeShow').textContent = Net.code || '-----';
+    const isHost = Net.role === 'host', n = Net.friends.size, full = n + 1 > MP_MAX;
+    $('mpCopy').classList.toggle('hidden', !isHost);
+    $('mpStart').classList.toggle('hidden', !isHost);
+    $('mpStart').disabled = !n;
+    $('mpCodeLabel').textContent = isHost ? 'Your game code: send it to the others' : 'You joined game';
+    // who is here
+    const list = [{ name: Net.name() + ' (you)', host: isHost }, ...[...Net.friends.values()].map((f) => ({ name: f.name, host: f.pres && f.pres.r === 'host' }))];
+    const box = $('mpPlayers');
+    // (players' updates arrive many times a second: only rebuild when something changed, so the buttons stay put)
+    const key = JSON.stringify([list, Net.settings, isHost, Net.phase]);
+    if (key !== this.lastKey) {
+      this.lastKey = key;
+      box.textContent = '';
+      const head = document.createElement('div'); head.className = 'mpHead'; head.textContent = `Players ${Math.min(list.length, MP_MAX)} / ${MP_MAX}`; box.appendChild(head);
+      list.slice(0, MP_MAX).forEach((p) => { const el = document.createElement('div'); el.className = 'mpP'; el.textContent = p.name + (p.host ? ' · host' : ''); box.appendChild(el); });
+      // the host's choices
+      $('mpSet').innerHTML = SETTING_KEYS.map((k) => `<div class="setRow"><span>${MP_SETTINGS[k].label}</span><div class="seg">` +
+        MP_SETTINGS[k].opts.map(([v, label]) => `<button data-set="${k}" data-val="${v}" class="${Net.settings[k] === v ? 'on' : ''}"${isHost && Net.phase !== 'play' ? '' : ' disabled'}>${label}</button>`).join('') + '</div></div>').join('') +
+        (isHost ? '' : '<p class="dim">The host chooses these.</p>');
+    }
+    let st;
+    if (isHost) st = !n ? 'Waiting for others to join...' : full ? `The game is full: only the first ${MP_MAX} play.` : 'Start when everyone is here.';
+    else if (Net.role === 'guest') st = Net.hostFriend() ? 'Connected. Waiting for the host to start the game...' : 'Looking for the game... Make sure the code is right.';
+    else st = '';
+    $('mpStatus').textContent = st;
   },
 };

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <title>Run or Build</title>
-<meta name="claude:search" content="Run or Build is a top-down 2D cave survival horror game where a wall-breaking monster hunts you through dark tunnels. You run, mine coal, gold and obsidian, and build walls, doors, braziers, alarm bells, bone wards, water basins and a bed with a hammer, fix and reinforce walls with a wrench, trade gold with a cave man in his safe firelit camp, and search for over twenty hammers, pickaxes, wrenches and relics. Six difficulties run from Easy to Extra hard, plus a no-darkness Party mode and a Reverse mode where you are the monster. It has dynamic flashlight lighting, particles, creepy sound and a horror warning screen, with joystick controls on mobile and WASD or arrow keys on PC.">
+<meta name="claude:search" content="Run or Build is a top-down 2D cave survival horror game where a wall-breaking monster hunts you through dark tunnels. You run, mine coal, gold, copper, amber and obsidian, and build walls, amber walls, doors, torches, lanterns, braziers, campfires, tar pits, alarm bells, decoy chimes, bone wards, water basins and a bed with a hammer, fix and reinforce walls with a wrench, trade gold with a cave man in his safe firelit camp, and search for over thirty hammers, pickaxes, wrenches and relics. Hold on until day 7 and a rescue ladder drops down: find it and climb out to win. Up to six players can play together online with a game code, revive each other and talk with safe quick-chat lines. Six difficulties run from Easy to Extra hard, plus a no-darkness Party mode and a Reverse mode where you are the monster. It has dynamic flashlight lighting, particles, creepy sound and a horror warning screen, with joystick controls on mobile and WASD or arrow keys on PC.">
 <meta name="theme-color" content="#000000">
 <link rel="stylesheet" href="css/style.css">
 <script src="js/icon.js"></script>
@@ -33,17 +33,20 @@
   </div>
   <div id="clock">00:00</div>
   <div id="toasts"></div>
+  <div id="chatLog" aria-live="polite"></div>
+  <div id="chatPick" class="hidden" aria-label="Quick chat lines"></div>
   <div id="tut" class="hidden" aria-live="polite"></div>
   <div id="topRight">
     <canvas id="minimap" width="132" height="132"></canvas>
     <div class="miniBtns">
       <button id="btnMap" class="mini" aria-label="Toggle map">Map</button>
+      <button id="btnChat" class="mini" aria-label="Quick chat">Chat</button>
       <button id="btnPause" class="mini" aria-label="Pause">II</button>
     </div>
   </div>
   <div id="consum"></div>
   <div id="hotbar"></div>
-  <div id="keyHint">WASD move · Shift run · Space / left click build · F / right click mine &amp; use · Tab, Q E, 1-9 0 - = B V pick build · Z X switch tools · R eat · T drink · H heal · G flare</div>
+  <div id="keyHint">WASD move · Shift run · Space / left click build · F / right click mine &amp; use · Tab, Q E, 1-9 0 - = B V N J K L U pick build · Z X switch tools · R eat · T drink · H heal · G flare</div>
   <div id="touch">
     <div id="joy"><div id="joyKnob"></div></div>
     <div id="btns">
@@ -62,18 +65,19 @@
     <p id="modeDesc" aria-live="polite"></p>
     <button id="btnStart" class="primary">Enter the caves</button>
     <button id="btnTut">How to play</button>
-    <button id="btnFriend" class="hidden">Play with a friend</button>
+    <button id="btnFriend" class="hidden">Play together</button>
     <div id="appRow"><button id="btnApp" class="hidden">Install as app</button><claude-share></claude-share></div>
     <div class="help">
       <div><h3>On PC</h3>
         <p><b>WASD / arrows</b> move · <b>Shift</b> run<br>
         <b>Space</b> or <b>left click</b> build · <b>F</b> or <b>right click</b> mine, open, drink, sleep<br>
-        <b>Tab</b> or click the build button to see every build · <b>Q / E / 1-9, 0, -, =, B, V / wheel</b> choose one<br>
-        <b>Z / X</b> switch hammer / pickaxe · <b>R</b> eat · <b>T</b> drink · <b>H</b> heal · <b>G</b> throw flare · <b>M</b> map · <b>Esc</b> pause</p></div>
+        <b>Tab</b> or click the build button to see every build · <b>Q / E / 1-9, 0, -, =, B, V, N, J, K, L, U / wheel</b> choose one<br>
+        <b>Z / X</b> switch hammer / pickaxe · <b>R</b> eat · <b>T</b> drink · <b>H</b> heal · <b>G</b> throw flare · <b>M</b> map · <b>Esc</b> pause<br>
+        Playing together: <b>C</b> or <b>Enter</b> opens the quick chat, then <b>1-9, 0, -, =</b> send a line</p></div>
       <div><h3>On mobile</h3>
-        <p>Drag anywhere on the left half for the joystick. Hold <b>RUN</b> to sprint, hold <b>MINE</b> to dig, open crates and drink, tap <b>BUILD</b> to place it in front of you, or just tap a spot near you to build there. Tap the build button at the bottom to open every build, then tap one to choose it. Tap items to use them, tap your hammer or pickaxe to switch, tap your bed to sleep and tap the cave man to trade.</p></div>
+        <p>Drag anywhere on the left half for the joystick. Hold <b>RUN</b> to sprint, hold <b>MINE</b> to dig, open crates and drink, tap <b>BUILD</b> to place it in front of you, or just tap a spot near you to build there. Tap the build button at the bottom to open every build, then tap one to choose it. Tap items to use them, tap your hammer or pickaxe to switch, tap your bed to sleep and tap the cave man to trade. Playing together, tap <b>Chat</b> to send a quick line.</p></div>
     </div>
-    <p class="tips">The monster can't dig through the cave rock, but it smashes through anything you build: walls only slow it down. Torches and braziers make it sluggish, flares pull it away, bone wards throw it back and bells warn you it is near. Doors let you through but not it. Dig coal, gold and obsidian, and find better hammers, pickaxes and relics deeper in the caves. Rare cave silk and old pelts make a bed: sleep in it to heal and start a new day (it loses your trail while you sleep), but you wake up hungry and thirsty, and never sleep while it hunts you. A wrench fixes your walls, and a good one makes them stronger. The cave man's firelit camp is safe and he sells what others lost for gold, with new trades every 2 minutes, but his fire dries you out fast.</p>
+    <p class="tips">The monster can't dig through the cave rock, but it smashes through anything you build: walls only slow it down. Torches and braziers make it sluggish, flares pull it away, bone wards throw it back and bells warn you it is near. Doors let you through but not it. Dig coal, gold and obsidian, and find better hammers, pickaxes and relics deeper in the caves. Rare cave silk and old pelts make a bed: sleep in it to heal and start a new day (it loses your trail while you sleep), but you wake up hungry and thirsty, and never sleep while it hunts you. A wrench fixes your walls, and a good one makes them stronger. The cave man's firelit camp is safe and he sells what others lost for gold, with new trades every 2 minutes, but his fire dries you out fast. Amber walls hold it in resin when it smashes through, tar pits slow it, lanterns and campfires keep it back (rest by a campfire to heal) and decoy chimes lure it away. Hold on until day 7: a rescue ladder drops down somewhere in the caves. Find it and climb out to win.</p>
     <p id="best"></p>
   </div>
 </div>
@@ -83,6 +87,7 @@
     <h2>Paused</h2>
     <button id="btnResume" class="primary">Resume</button>
     <button id="btnRestart">New cave</button>
+    <button id="btnChatHide" class="hidden">Hide chat</button>
     <button id="btnPauseLeave" class="hidden">Leave game</button>
   </div>
 </div>
@@ -93,6 +98,7 @@
     <p id="overTime" class="big"></p>
     <p id="overStats"></p>
     <button id="btnAgain" class="primary">Try again</button>
+    <button id="btnBedUp" class="hidden">Wake up in your bed</button>
     <button id="btnLeave" class="hidden">Leave game</button>
   </div>
 </div>
@@ -114,9 +120,10 @@
 
 <div id="mp" class="overlay hidden">
   <div class="panel small">
-    <h2>Play with a friend</h2>
+    <h2>Play together</h2>
+    <div class="mpName"><span>You are <b id="mpMe">Player</b></span><button id="mpReroll">New name</button></div>
     <div id="mpChoose">
-      <p>One of you creates a game and sends the code. The other types it in. You don't need the same Wi-Fi, just the internet.</p>
+      <p>One of you creates a game and sends the code. The others type it in (up to 6 players). You don't need the same Wi-Fi, just the internet.</p>
       <button id="mpHost" class="primary">Create a game</button>
       <div class="or">or join one</div>
       <div class="joinRow">
@@ -128,6 +135,8 @@
       <p id="mpCodeLabel" class="label">Your game code</p>
       <div id="mpCodeShow" class="code">-----</div>
       <button id="mpCopy" class="hidden">Copy code</button>
+      <div id="mpPlayers"></div>
+      <div id="mpSet"></div>
       <p id="mpStatus" aria-live="polite"></p>
       <button id="mpStart" class="primary hidden" disabled>Start</button>
     </div>
